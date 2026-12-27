@@ -82,6 +82,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       requestTitle: requests.title,
       requestStatus: requests.status,
       contactUnlockRule: serviceContracts.contactUnlockRule,
+      contractWorkflowVersion: serviceContracts.workflowVersion,
       contractStatus: serviceContracts.status,
     })
     .from(conversations)
@@ -173,6 +174,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       (blockedPairs.has(`${userId}:${counterpartUserId}`) || blockedPairs.has(`${counterpartUserId}:${userId}`)));
     const contactUnlocked = !isBlocked && row.contractStatus === "active" && row.contactUnlockRule !== null && isContactUnlocked({
       requestStatus: row.requestStatus, contactUnlockRule: row.contactUnlockRule,
+      workflowVersion: row.contractWorkflowVersion,
     });
     // Phone visibility is each participant's own choice (0138): per-
     // conversation override wins over the global default (OFF). Both flags

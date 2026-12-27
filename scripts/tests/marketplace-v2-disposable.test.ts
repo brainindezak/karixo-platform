@@ -60,8 +60,11 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
   const svc = `svc_v2_${sfx}`;
   let pool: { end: () => Promise<void> } | undefined;
 
-  const cleanup = async () => {
+    const cleanup = async () => {
     const stmts: Array<[string, unknown[]]> = [
+      [`DELETE FROM public.contract_cancellations WHERE customer_user_id = $1`, [cust]],
+      [`DELETE FROM public.disputes WHERE filed_by_id = $1`, [cust]],
+      [`DELETE FROM public.tickets WHERE user_id = $1`, [cust]],
       [`DELETE FROM public.sessions WHERE user_id = ANY($1)`, [[cust, s1, s2, s3, s4, adm]]],
       [`DELETE FROM public.commission_payment_attempts WHERE specialist_user_id = ANY($1)`, [[s1, s2, s3, s4]]],
       [`DELETE FROM public.commission_invoices WHERE specialist_user_id = ANY($1)`, [[s1, s2, s3, s4]]],
@@ -136,6 +139,10 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       commissionInvoicesRoute,
       commissionCallbackRoute,
       decisionRoute,
+      cancellationsRoute,
+      cancellationDecisionRoute,
+      chatConversationsRoute,
+      deleteAccountRoute,
       { db, pool: appPool },
       { runWithRlsUserIdentity, signRlsUserIdentity },
       { sql },
@@ -154,6 +161,10 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/app/api/specialists/me/commission-invoices/route"),
       import("../../src/app/api/payments/commission/callback/route"),
       import("../../src/app/api/contracts/[contractId]/amount-versions/[versionId]/decision/route"),
+      import("../../src/app/api/contracts/[contractId]/cancellations/route"),
+      import("../../src/app/api/contracts/[contractId]/cancellations/[cancellationId]/route"),
+      import("../../src/app/api/chat/conversations/route"),
+      import("../../src/app/api/users/profile/delete/route"),
       import("../../src/db"),
       import("../../src/db/rls-identity"),
       import("drizzle-orm"),
@@ -520,6 +531,164 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     const snapshotCheck = await admin.query(
       `SELECT fee_policy_version FROM public.service_contracts WHERE id=$1`, [contractA1Id]);
     assert.ok(snapshotCheck.rows[0].fee_policy_version >= 1);
+
+    // ── E: staged cancellation — pre-start mutual decision ─────────────
+    const reqE2 = await createRequest();
+    await acceptProject(reqE2.id, "s2", 1_500_000);
+    const contractE2 = (await admin.query(
+      `SELECT id FROM public.service_contracts WHERE request_id=$1`, [reqE2.id])).rows[0].id as string;
+    // The generic unilateral cancel transition must refuse post-acceptance.
+    const directCancel = await transition("cust", {
+      requestId: reqE2.id, currentStatus: "specialist_selected", action: "cancel",
+    });
+    assert.equal(directCancel.status, 409, `direct cancel must be refused: ${JSON.stringify(directCancel.json)}`);
+    assert.equal(directCancel.json?.error, "CANCELLATION_PROCESS_REQUIRED");
+
+    const postCancellation = async (key: string, reason: string) => {
+      const res = await cancellationsRoute.POST(
+        jsonReq("http://localhost/api/contracts/x/cancellations", key, "POST", { reason }),
+        { params: Promise.resolve({ contractId: contractE2 }) },
+      );
+      return { status: res.status, json: await readJson(res) };
+    };
+    const decideCancellation = async (key: string, cancellationId: string, action: string) => {
+      const res = await cancellationDecisionRoute.PATCH(
+        jsonReq("http://localhost/api/contracts/x/cancellations/y", key, "PATCH", { action }),
+        { params: Promise.resolve({ contractId: contractE2, cancellationId }) },
+      );
+      return { status: res.status, json: await readJson(res) };
+    };
+
+    const ccx1 = await postCancellation("cust", "زمان انجام کار با برنامه من هم‌خوان نیست");
+    assert.equal(ccx1.status, 201, `cancellation request failed: ${JSON.stringify(ccx1.json)}`);
+    assert.equal(ccx1.json?.data?.status, "pending");
+    const ccx1Id = ccx1.json!.data.cancellation.id as string;
+    // Second pending request while one is open → refused.
+    const dup = await postCancellation("cust", "زمان انجام کار با برنامه من هم‌خوان نیست");
+    assert.equal(dup.status, 409);
+    assert.equal(dup.json?.error, "CANCELLATION_PENDING");
+    // Requester cannot decide their own request; counterpart rejects.
+    const selfDecide = await decideCancellation("cust", ccx1Id, "agree");
+    assert.equal(selfDecide.status, 403);
+    const rejected = await decideCancellation("s2", ccx1Id, "reject");
+    assert.equal(rejected.status, 200, `reject failed: ${JSON.stringify(rejected.json)}`);
+    const reqAfterReject = await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [reqE2.id]);
+    assert.equal(reqAfterReject.rows[0].status, "specialist_selected", "rejection leaves the project untouched");
+    // Specialist requests; customer agrees → both records cancelled atomically.
+    const ccx2 = await postCancellation("s2", "در بازه زمانی درخواستی امکان حضور ندارم");
+    assert.equal(ccx2.status, 201);
+    const ccx2Id = ccx2.json!.data.cancellation.id as string;
+    const agreed = await decideCancellation("cust", ccx2Id, "agree");
+    assert.equal(agreed.status, 200, `agree failed: ${JSON.stringify(agreed.json)}`);
+    const cancelledRows = await admin.query(
+      `SELECT (SELECT status FROM public.requests WHERE id=$1) req_status,
+              (SELECT status FROM public.contract_cancellations WHERE id=$2) ccx_status`,
+      [reqE2.id, ccx2Id]);
+    assert.deepEqual(cancelledRows.rows[0], { req_status: "cancelled", ccx_status: "cancelled" });
+
+    // ── H+F: chat phone visibility, then in-progress escalation ────────
+    const reqF = await createRequest();
+    await acceptProject(reqF.id, "s3", 1_800_000);
+    const contractF = (await admin.query(
+      `SELECT id FROM public.service_contracts WHERE request_id=$1`, [reqF.id])).rows[0].id as string;
+    const s3Phone = (await admin.query(`SELECT phone FROM public.users WHERE id=$1`, [s3])).rows[0].phone as string;
+
+    const getConvAsCust = async () => {
+      const res = await chatConversationsRoute.GET(
+        jsonReq(`http://localhost/api/chat/conversations?request=${reqF.id}`, "cust", "GET"));
+      const json = await readJson(res);
+      return { status: res.status, json, conversations: (json?.data ?? []) as Array<Record<string, any>> };
+    };
+    const conv0 = await getConvAsCust();
+    assert.equal(conv0.status, 200, `chat list failed: ${JSON.stringify(conv0.json)}`);
+    const convF = conv0.conversations[0];
+    assert.ok(convF, "acceptance must create the project conversation");
+    assert.equal(convF.counterpartPhone, null, "default OFF: no phone before opt-in");
+    assert.equal(convF.counterpartPhoneVisible, false);
+    assert.equal(convF.myPhoneVisible, false, "customer default is also OFF");
+
+    const patchVisibility = async (key: string, visible: boolean) => {
+      const res = await chatConversationsRoute.PATCH(
+        jsonReq("http://localhost/api/chat/conversations", key, "PATCH", { conversationId: convF.id, visible }));
+      return { status: res.status, json: await readJson(res) };
+    };
+    const optedIn = await patchVisibility("s3", true);
+    assert.equal(optedIn.status, 200, `phone visibility PATCH failed: ${JSON.stringify(optedIn.json)}`);
+    assert.equal(optedIn.json?.data?.myPhoneVisible, true);
+    const conv1 = await getConvAsCust();
+    assert.equal(conv1.conversations[0]?.counterpartPhone, s3Phone, "opted-in counterpart phone becomes visible to the customer");
+    // Opting back out must make the number unextractable from the payload again.
+    const optedOut = await patchVisibility("s3", false);
+    assert.equal(optedOut.status, 200);
+    const conv2Res = await chatConversationsRoute.GET(
+      jsonReq(`http://localhost/api/chat/conversations?request=${reqF.id}`, "cust", "GET"));
+    const conv2Text = await conv2Res.text();
+    assert.equal(conv2Text.includes(s3Phone), false, "hidden phone must not appear anywhere in the API payload");
+
+    // Service started → cancellation escalates to a dispute, never unilateral.
+    const startedF = await transition("s3", { requestId: reqF.id, currentStatus: "specialist_selected", action: "start_service" });
+    assert.equal(startedF.status, 200, `start failed: ${JSON.stringify(startedF.json)}`);
+    const escalated = await cancellationsRoute.POST(
+      jsonReq("http://localhost/api/contracts/x/cancellations", "cust", "POST", { reason: "متخصص در محل حاضر نشد و کار شروع نشد" }),
+      { params: Promise.resolve({ contractId: contractF }) },
+    );
+    const escalatedJson = await readJson(escalated);
+    assert.equal(escalated.status, 201, `escalation failed: ${JSON.stringify(escalatedJson)}`);
+    assert.equal(escalatedJson?.data?.status, "dispute_escalated");
+    const disputedRow = await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [reqF.id]);
+    assert.equal(disputedRow.rows[0].status, "disputed");
+    const disputeRow = await admin.query(
+      `SELECT count(*)::int n FROM public.disputes WHERE request_id=$1 AND filed_by_id=$2`, [reqF.id, cust]);
+    assert.equal(disputeRow.rows[0].n, 1, "escalation must open a dispute record for support");
+    const pairedTicket = await admin.query(
+      `SELECT count(*)::int n FROM public.tickets WHERE user_id=$1 AND category='dispute' AND related_request_id=$2`, [cust, reqF.id]);
+    assert.equal(pairedTicket.rows[0].n, 1, "escalation must open the paired participant dispute ticket (0094 guard)");
+
+    // ── G: post-declaration cancellation cannot bypass commission ──────
+    const contractA2 = (await admin.query(
+      `SELECT id FROM public.service_contracts WHERE request_id=$1`, [reqA2.id])).rows[0].id as string;
+    const lateCancel = await cancellationsRoute.POST(
+      jsonReq("http://localhost/api/contracts/x/cancellations", "cust", "POST", { reason: "بعد از پایان کار منصرف شدم و لغو می‌خواهم" }),
+      { params: Promise.resolve({ contractId: contractA2 }) },
+    );
+    const lateCancelJson = await readJson(lateCancel);
+    assert.equal(lateCancel.status, 409, `post-declaration cancel must be refused: ${JSON.stringify(lateCancelJson)}`);
+    assert.equal(lateCancelJson?.error, "COMMISSION_OBLIGATION_ACTIVE");
+
+    // ── I: real account deletion + active-project block ────────────────
+    const delId = `v2_del_${sfx}`;
+    const delPhone = phoneFor(6);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES
+      ($1,$2,'client',true,true,now())`, [delId, delPhone]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)`, [`v2_delp_${sfx}`, delId]);
+    const delToken = (await createSession({ userId: delId })).token;
+    const deleteReq = (key: string | null, body: unknown) => new NextRequest("http://localhost/api/users/profile/delete", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `${SESSION_COOKIE}=${key === "del" ? delToken : tokens[key!]}`,
+      },
+      body: JSON.stringify(body),
+    });
+    const noConfirm = await deleteAccountRoute.POST(deleteReq("del", {}));
+    assert.equal(noConfirm.status, 400, "typed confirmation is mandatory");
+    const deleted = await deleteAccountRoute.POST(deleteReq("del", { confirmation: "حذف حساب" }));
+    const deletedJson = await readJson(deleted);
+    assert.equal(deleted.status, 200, `clean deletion failed: ${JSON.stringify(deletedJson)}`);
+    const delRow = await admin.query(`SELECT deleted_at, phone FROM public.users WHERE id=$1`, [delId]);
+    assert.ok(delRow.rows[0].deleted_at, "deleted_at must be set");
+    assert.notEqual(delRow.rows[0].phone, delPhone, "personal phone must be anonymized");
+    const delSessions = await admin.query(`SELECT count(*)::int n FROM public.sessions WHERE user_id=$1 AND revoked_at IS NULL`, [delId]);
+    assert.equal(delSessions.rows[0].n, 0, "all sessions must be revoked");
+    // Customer with an open dispute / active projects cannot delete.
+    const blockedDelete = await deleteAccountRoute.POST(deleteReq("cust", { confirmation: "حذف حساب" }));
+    const blockedJson = await readJson(blockedDelete);
+    assert.equal(blockedDelete.status, 409, `active-project deletion must be blocked: ${JSON.stringify(blockedJson)}`);
+    assert.ok(["ACTIVE_PROJECT", "OPEN_DISPUTE"].includes(blockedJson?.code ?? blockedJson?.error ?? ""));
+    // Inline cleanup for the disposable-only deletion fixture.
+    await admin.query(`DELETE FROM public.sessions WHERE user_id=$1`, [delId]).catch(() => undefined);
+    await admin.query(`DELETE FROM public.client_profiles WHERE user_id=$1`, [delId]).catch(() => undefined);
+    await admin.query(`DELETE FROM public.users WHERE id=$1`, [delId]).catch(() => undefined);
   } finally {
     await cleanup().catch(() => undefined);
     if (pool) await pool.end().catch(() => undefined);

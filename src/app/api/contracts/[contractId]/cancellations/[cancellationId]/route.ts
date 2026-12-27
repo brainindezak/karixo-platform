@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bookings,
   contractCancellations,
   requests,
-  serviceContracts,
 } from "@/db/schema";
 import { withCallerUser } from "../../../../_lib/slice";
 import { createNotification } from "../../../../_lib/notify";
@@ -45,6 +44,7 @@ export async function PATCH(
     const note = typeof body?.note === "string" ? body.note.trim().slice(0, 1000) : null;
 
     const outcome = await db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${contractId}))`);
       const [locked] = await tx
         .select()
         .from(contractCancellations)
@@ -110,9 +110,11 @@ export async function PATCH(
         .set({ status: "cancelled", decidedByUserId: userId, decidedAt: now, decisionNote: note, updatedAt: now })
         .where(eq(contractCancellations.id, cancellationId))
         .returning();
-      await tx.update(serviceContracts)
-        .set({ status: "cancelled", updatedAt: now })
-        .where(eq(serviceContracts.id, contractId));
+      // Note: service_contracts.status is not a lifecycle field in this
+      // codebase (contracts stay "active"; lifecycle lives on the request /
+      // booking row, and runtime RLS grants no contract UPDATE). The
+      // cancellation record plus the project-row transition below carry the
+      // cancelled state authoritatively — same pattern as settlement.
       if (ctx.request) {
         await tx.update(requests)
           .set({ status: "cancelled", updatedAt: now })

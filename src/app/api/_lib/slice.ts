@@ -396,6 +396,7 @@ export async function fetchRequestDetail(
       const unlocked = isContactUnlocked({
         requestStatus: r.status,
         contactUnlockRule: contract?.contactUnlockRule,
+        workflowVersion: contract?.workflowVersion,
       });
       // Phone visibility is the specialist's own choice (0138): the global
       // default (OFF) wins unless a per-conversation override enables it.

@@ -13,7 +13,6 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   bookings,
-  commissionInvoices,
   contractCancellations,
   requests,
   serviceContracts,
@@ -63,17 +62,20 @@ export function stageOfBookingStatus(status: string | null | undefined): Cancell
  * Any non-voided commission invoice on the contract is an absolute bar:
  * cancelling afterwards must never erase or dodge the commission debt
  * (issued, overdue or already paid). Admin void remains the only release.
+ *
+ * commission_invoices RLS hides rows from the customer side, so the check
+ * goes through the narrow participant-bound SECURITY DEFINER probe (0138)
+ * which returns only the boolean.
  */
 export async function contractHasCommissionObligation(
   connection: CancellationDb,
   contractId: string,
 ): Promise<boolean> {
-  const [row] = await connection
-    .select({ id: commissionInvoices.id })
-    .from(commissionInvoices)
-    .where(sql`${commissionInvoices.contractId} = ${contractId} and ${commissionInvoices.status} <> 'voided'`)
-    .limit(1);
-  return Boolean(row);
+  const result = await connection.execute(
+    sql`SELECT public.karixo_contract_has_commission_obligation(${contractId}) AS has_obligation`,
+  );
+  const rows = (result as unknown as { rows?: Array<{ has_obligation?: boolean }> }).rows ?? [];
+  return rows[0]?.has_obligation === true;
 }
 
 export interface CancellationContractContext {

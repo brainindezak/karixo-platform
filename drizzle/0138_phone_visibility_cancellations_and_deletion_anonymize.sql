@@ -106,6 +106,66 @@ BEGIN
 END
 $cancellations_backend$;--> statement-breakpoint
 
+-- ─── 2b) Commission-obligation probe for cancellation guards ───────────────
+-- commission_invoices RLS lets only the specialist (or finance staff) read
+-- the rows, so a customer-side cancellation guard cannot SELECT them. This
+-- narrow SECURITY DEFINER accessor answers only the boolean question, and
+-- only to a verified participant of the contract (or finance staff): no
+-- amounts or invoice rows are exposed.
+CREATE OR REPLACE FUNCTION public.karixo_contract_has_commission_obligation(p_contract_id text)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,pg_temp AS $function$
+DECLARE
+  v_customer text;
+  v_specialist_user text;
+BEGIN
+  IF p_contract_id IS NULL OR length(p_contract_id) NOT BETWEEN 1 AND 255 THEN
+    RETURN false;
+  END IF;
+  SELECT c.customer_user_id, sp.user_id INTO v_customer, v_specialist_user
+    FROM public.service_contracts c
+    JOIN public.specialist_profiles sp ON sp.id = c.specialist_id
+    WHERE c.id = p_contract_id;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF public.karixo_rls_user_id() IS DISTINCT FROM v_customer
+     AND public.karixo_rls_user_id() IS DISTINCT FROM v_specialist_user
+     AND NOT public.karixo_rls_finance_staff() THEN
+    RETURN false;
+  END IF;
+  RETURN EXISTS (
+    SELECT 1 FROM public.commission_invoices i
+    WHERE i.contract_id = p_contract_id AND i.status::text <> 'voided'
+  );
+END
+$function$;--> statement-breakpoint
+REVOKE ALL ON FUNCTION public.karixo_contract_has_commission_obligation(text) FROM PUBLIC,authenticated,karixo_runtime;--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION public.karixo_contract_has_commission_obligation(text) TO karixo_runtime;--> statement-breakpoint
+DO $commission_probe_backend$
+BEGIN
+  IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='karixo_backend_api') THEN
+    GRANT EXECUTE ON FUNCTION public.karixo_contract_has_commission_obligation(text) TO karixo_backend_api;
+  END IF;
+END
+$commission_probe_backend$;--> statement-breakpoint
+
+-- ─── 2c) Owner-scoped notification deletion (account deletion) ─────────────
+-- Runtime could only SELECT/UPDATE(is_read) notifications (0066 dropped its
+-- owner-delete policy), so the account-deletion cleanup DELETE always failed
+-- under the real runtime role. Restore a narrow owner-only DELETE.
+DROP POLICY IF EXISTS karixo_notifications_owner_delete ON public.notifications;--> statement-breakpoint
+CREATE POLICY karixo_notifications_owner_delete ON public.notifications
+  FOR DELETE TO karixo_runtime USING (user_id = public.karixo_rls_user_id());--> statement-breakpoint
+GRANT DELETE ON public.notifications TO karixo_runtime;--> statement-breakpoint
+DO $notifications_delete_backend$
+BEGIN
+  IF EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='karixo_backend_api') THEN
+    DROP POLICY IF EXISTS karixo_notifications_owner_delete_backend ON public.notifications;
+    CREATE POLICY karixo_notifications_owner_delete_backend ON public.notifications
+      FOR DELETE TO karixo_backend_api USING (user_id = public.karixo_rls_user_id());
+    GRANT DELETE ON public.notifications TO karixo_backend_api;
+  END IF;
+END
+$notifications_delete_backend$;--> statement-breakpoint
+
 -- ─── 3) Signed deletion-anonymization RPC ───────────────────────────────────
 -- The immutability guards (0122) honor the transaction-local GUC
 -- app.karixo_identity_write='on'. This RPC is the only runtime-callable path

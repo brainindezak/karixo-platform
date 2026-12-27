@@ -38,7 +38,7 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
   const { POST: block } = await import("../../src/app/api/chat/block/route");
   const { POST: unblock } = await import("../../src/app/api/chat/unblock/route");
   const { POST: clear } = await import("../../src/app/api/chat/conversations/[id]/clear/route");
-  const { GET: inbox, POST: openThread } = await import("../../src/app/api/chat/conversations/route");
+  const { GET: inbox, POST: openThread, PATCH: setPhoneVisibility } = await import("../../src/app/api/chat/conversations/route");
   const { GET: chatDownload } = await import("../../src/app/api/chat/attachments/[id]/route");
   const { resolveOwnedPrivateDocumentUrl } = await import("../../src/app/api/_lib/files");
   const { confirmPaymentForRequest } = await import("../../src/app/api/_lib/payments");
@@ -425,6 +425,11 @@ test("private-file HTTP handlers and payment confirmation on fixture-free Postgr
       totalAmount: "10000", amountMinor: 10_000, customerFee: "500", specialistFee: "0", platformFee: "500", customerPayable: "10500", specialistNet: "10000" });
     assert.equal((await requestThread()).counterpartPhone, null, "a block applies to all chats for the pair, including contact visibility");
     assert.equal((await unblock(requestBody("/api/chat/unblock", "specialist", { conversationId: "thread" }))).status, 200);
+    // Phone display is the owner's opt-in choice (0138, default OFF): even
+    // unlocked + unblocked, the number stays hidden until the specialist
+    // enables it for this conversation.
+    assert.equal((await requestThread()).counterpartPhone, null, "default OFF: unblocked alone must not expose the phone");
+    assert.equal((await setPhoneVisibility(requestBody("/api/chat/conversations", "specialist", { conversationId: "conv_request", visible: true }, "PATCH"))).status, 200);
     assert.equal((await requestThread()).counterpartPhone, "00000000002");
     await assert.rejects(
       () => db.delete(schema.serviceContracts).where(eq(schema.serviceContracts.id, "contract")),

@@ -5,12 +5,13 @@ import { db } from "@/db";
 import {
   bookings,
   contractCancellations,
-  disputes,
   requests,
   serviceContracts,
+  tickets,
 } from "@/db/schema";
 import { withCallerUser } from "../../../_lib/slice";
 import { createNotification } from "../../../_lib/notify";
+import { recordTicketEvent } from "@/services/tickets/ticket-events";
 import { logActivity } from "../../../_lib/activity";
 import {
   CANCELLATION_STAGE_MESSAGES,
@@ -85,12 +86,14 @@ export async function POST(
     }
 
     const outcome = await db.transaction(async (tx) => {
-      // Serialize against the decision endpoint and sibling requests.
+      // Serialize against the decision endpoint and sibling requests with a
+      // per-contract advisory lock (a FOR UPDATE on the contract row itself
+      // is filtered out by RLS for runtime callers).
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${contractId}))`);
       const [lockedContract] = await tx
         .select({ id: serviceContracts.id })
         .from(serviceContracts)
         .where(eq(serviceContracts.id, contractId))
-        .for("update")
         .limit(1);
       if (!lockedContract) return { kind: "not_found" as const };
 
@@ -176,14 +179,46 @@ export async function POST(
         await tx.update(requests)
           .set({ status: "disputed", updatedAt: now })
           .where(eq(requests.id, ctx.request.id));
-        await tx.insert(disputes).values({
-          requestId: ctx.request.id,
-          filedById: userId,
-          filedByRole: myRole,
-          reason: "لغو قرارداد پس از شروع خدمت",
+        // Paired participant ticket FIRST: deferred commit guards (0094)
+        // require every arbitration case to have (a) a matching dispute
+        // ticket from the filer and (b) a public 'created' ticket event —
+        // the same atomic trio the tickets route writes. Dispute-category
+        // tickets belong to the moderation team by the write guard.
+        const [ticket] = await tx.insert(tickets).values({
+          userId,
+          subject: "ارجاع لغو قرارداد پس از شروع خدمت به بررسی اختلاف",
           description: reason,
-          status: "opened",
-        });
+          status: "open",
+          priority: "high",
+          category: "dispute",
+          team: "moderation",
+          relatedRequestId: ctx.request.id,
+          lastMessageAt: now,
+          lastCustomerMessageAt: now,
+        }).returning({ id: tickets.id });
+        // Raw insert with an explicit column list: runtime INSERT on
+        // disputes is column-scoped (0094), and a Drizzle insert listing
+        // every column (incl. DEFAULT placeholders for non-granted columns)
+        // is denied. ON CONFLICT mirrors the one-open-dispute-per-request
+        // partial unique index.
+        const disputeInsert = await tx.execute(sql`
+          INSERT INTO public.disputes (request_id, filed_by_id, filed_by_role, reason, description, evidence, status)
+          VALUES (${ctx.request.id}, ${userId}, ${myRole}, 'لغو قرارداد پس از شروع خدمت', ${reason}, '[]'::jsonb, 'opened')
+          ON CONFLICT (request_id) WHERE status <> 'closed' DO NOTHING
+          RETURNING id
+        `);
+        const disputeRows = (disputeInsert as unknown as { rows?: Array<{ id?: string }> }).rows ?? [];
+        if (ticket) {
+          await recordTicketEvent({
+            ticketId: ticket.id,
+            actorId: userId,
+            actorRole: myRole,
+            type: "created",
+            toValue: "dispute",
+            visibility: "public",
+            note: disputeRows[0]?.id ? "پرونده داوری مرتبط نیز ایجاد شد" : null,
+          }, tx);
+        }
       } else if (ctx.booking) {
         await tx.update(bookings)
           .set({ status: "disputed", updatedAt: now })
