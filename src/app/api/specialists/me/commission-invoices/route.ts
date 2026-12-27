@@ -108,6 +108,17 @@ export async function POST(req: NextRequest) {
           data: { invoiceStatus: result.invoiceStatus },
         }, { status: 409, headers: privateHeaders });
       }
+      if (result.kind === "attempt_uncertain") {
+        // The gateway never confirmed the outcome (timeout/lost response).
+        // The attempt is preserved for reconciliation — the specialist must
+        // NOT pay again until support resolves it, or a second charge could
+        // be created for the same invoice.
+        return NextResponse.json({
+          error: "PAYMENT_UNCERTAIN",
+          message: "نتیجه پرداخت نامشخص است و در حال بررسی است؛ تا تعیین تکلیف، پرداخت دیگری انجام ندهید. بدهی شما بدون تغییر باقی مانده است.",
+          data: { attemptId: result.attemptId, errorCode: result.errorCode, redirectUrl: result.redirectUrl },
+        }, { status: 409, headers: privateHeaders });
+      }
       if (result.kind === "gateway_unavailable") {
         return NextResponse.json({
           error: "GATEWAY_UNAVAILABLE",

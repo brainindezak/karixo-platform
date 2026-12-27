@@ -10,6 +10,7 @@ import { chatParticipantStateEnabled, chatPrivacyFiltersEnabled, visibleChatMess
 import { isUuid } from "@/core/validation/identifiers";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 import { createNotification } from "../../_lib/notify";
+import { gateParticipantConversationRead } from "../../_lib/chat-archive";
 import { detectCircumvention, isConversationBeforeContract } from "@/core/booking/antiCircumvention";
 
 const PAGE_SIZE = 50;
@@ -40,7 +41,16 @@ export async function GET(req: NextRequest) {
   if (!isChatId(conversationId) || (before !== null && !isUuid(before)) || q.length > 100 || q.includes("\0")) return invalid();
   const limited = await enforceRateLimit(req, "chat:history", { max: 120, windowMs: 60_000 }, auth.callerUser.user.id);
   if (limited) return limited;
-  if (!await chatMembership(conversationId, auth.callerUser.user)) return chatNotFound();
+  // Archived conversations (project finalized, 0139) are invisible to
+  // participants: the gate completes a deferred archive first, then the
+  // generic 404 hides the thread exactly like a foreign conversation.
+  const gate = await db.transaction(async (tx) =>
+    gateParticipantConversationRead(tx, conversationId, auth.callerUser.user.id, auth.callerUser.user.role));
+  if (gate !== "ok") return chatNotFound();
+  // Staff readers are admitted by the gate + RLS staff policy; participants
+  // additionally pass the relational membership check.
+  if (!["support_agent", "admin", "super_admin"].includes(auth.callerUser.user.role)
+      && !await chatMembership(conversationId, auth.callerUser.user)) return chatNotFound();
   const privacy = await chatPrivacyFiltersEnabled();
   if (before) {
     const [cursor] = await db.select({ id: messages.id }).from(messages)
@@ -145,7 +155,7 @@ export async function POST(req: NextRequest) {
           return visible ? json(serialize(existing)) : chatNotFound();
         }
       }
-      if (!conv.isActive || conv.status !== "active") return chatError(409, "CONVERSATION_INACTIVE", "این گفتگو بسته است");
+      if (!conv.isActive || conv.status !== "active" || conv.archivedAt) return chatError(409, "CONVERSATION_INACTIVE", "این گفتگو بسته است");
       if (await chatBlockExists(tx, user.id, counterpart)) return chatError(403, "CONVERSATION_BLOCKED", "این گفتگو مسدود است و امکان ارسال پیام وجود ندارد");
       const [request] = conv.requestId ? await tx.select({ status: requests.status }).from(requests).where(eq(requests.id, conv.requestId)).limit(1) : [];
       const [booking] = conv.bookingId ? await tx.select({ status: bookings.status }).from(bookings).where(eq(bookings.id, conv.bookingId)).limit(1) : [];

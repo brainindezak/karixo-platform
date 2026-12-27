@@ -159,7 +159,7 @@ for (const [route, budget] of [
   const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
   const GUARD = new Set([
     "requireChatCaller", "withChatCaller", "withStaffAccess", "withCallerUser", "changeChatBlock", "chatMembership", "requireCallerUser", "getCaller", "requireCaller",
-    "guardAdminDashboard", "guardStaffDashboard", "guardSystemStatus", "requireStaffAccess",
+    "guardAdminDashboard", "guardStaffDashboard", "guardSystemStatus", "guardChatArchiveAccess", "requireStaffAccess",
     "requirePlatformAdminAccess", "withPlatformAdminAccess", "requireAdmin", "requireSpecialist", "requireCaseOwner",
     "checkRateLimit", "enforceRateLimit", "consumeRateLimit", "validateSession", "verifyCallback", "verifyWebhookSignature",
     "identityCaller", "identityStaff", "caller", "getSessionToken", "validateSessionAccount", "isAuthEntryKey",
@@ -286,7 +286,9 @@ for (const [route, budget] of [
   // Supplementary mission adds the staged contract-cancellation routes
   // (GET/POST list + create, PATCH decision: 2 routes / 3 handlers) and the
   // per-conversation phone-visibility PATCH on chat conversations (+1 handler).
-  check("route census matches the reviewed API surface", routes.length === 194 && handlerCount === 258, { routeFiles: routes.length, handlers: handlerCount });
+  // Conversation-archive mission adds the staff-only audited archive
+  // inspector GET (1 route / 1 handler; platform-admin OR disputes.manage).
+  check("route census matches the reviewed API surface", routes.length === 195 && handlerCount === 259, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

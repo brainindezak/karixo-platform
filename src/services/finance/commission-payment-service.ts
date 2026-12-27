@@ -37,7 +37,15 @@ export type StartCommissionPaymentResult =
   | { kind: "attempt_in_progress"; attemptId: string; provider: string; redirectUrl: string | null; amountMinor: bigint; currency: string }
   | { kind: "not_found" }
   | { kind: "not_payable"; invoiceStatus: string }
-  | { kind: "gateway_unavailable"; attemptId: string | null; errorCode: string };
+  | { kind: "gateway_unavailable"; attemptId: string | null; errorCode: string }
+  /**
+   * The gateway outcome is UNCERTAIN (timeout / lost response): the provider
+   * may have created a transaction we never learned about. The attempt is
+   * preserved as `unknown` for reconciliation; the caller must NOT blindly
+   * retry — a resumable retry reuses THIS attempt row, and a second gateway
+   * session is only created once no live/uncertain attempt exists.
+   */
+  | { kind: "attempt_uncertain"; attemptId: string; errorCode: string; redirectUrl: string | null };
 
 export async function startCommissionPayment(
   identity: RlsUserIdentity,
@@ -84,6 +92,27 @@ export async function startCommissionPayment(
       .limit(1);
     if (live) {
       return { kind: "live" as const, attempt: live, amountMinor: invoice.amountMinor, currency: invoice.currency };
+    }
+
+    // An earlier attempt whose gateway outcome is uncertain (timeout/lost
+    // response) blocks a fresh gateway session: creating a second charge
+    // could double-charge the specialist. If it never obtained a gateway
+    // reference it is RESUMED in place (same row, same orderId); if it did
+    // obtain one, the caller is told it is uncertain instead.
+    const [uncertain] = await tx
+      .select()
+      .from(commissionPaymentAttempts)
+      .where(and(
+        eq(commissionPaymentAttempts.invoiceId, invoice.id),
+        eq(commissionPaymentAttempts.status, "unknown"),
+      ))
+      .orderBy(desc(commissionPaymentAttempts.createdAt))
+      .limit(1);
+    if (uncertain) {
+      if (uncertain.gatewayRef) {
+        return { kind: "uncertain" as const, attempt: uncertain, amountMinor: invoice.amountMinor, currency: invoice.currency };
+      }
+      return { kind: "resume" as const, attempt: uncertain, amountMinor: invoice.amountMinor, currency: invoice.currency };
     }
 
     const attemptId = `cmp_${Date.now()}_${randomBytes(8).toString("hex")}`;
@@ -133,6 +162,19 @@ export async function startCommissionPayment(
         currency: attempt.currency,
       };
     }
+    if (attempt.status === "unknown" && !attempt.gatewayRef) {
+      // Same key after an uncertain (never-answered) create: resume the SAME
+      // attempt row — no duplicate gateway session is minted.
+      return driveCommissionGatewayCreate(identity, attempt, idempotencyKey, callbackBaseUrl);
+    }
+    if (attempt.status === "unknown") {
+      return {
+        kind: "attempt_uncertain",
+        attemptId: attempt.id,
+        errorCode: attempt.failureReason ?? "unknown",
+        redirectUrl: redirectUrlFor(attempt.provider, attempt.gatewayRef, attempt.amountMinor),
+      };
+    }
     // Same idempotency key but a terminal failed attempt: the caller must use
     // a fresh key for a genuinely new payment try (safe-retry contract).
     return { kind: "gateway_unavailable", attemptId: attempt.id, errorCode: "attempt_failed_retry_with_new_key" };
@@ -148,12 +190,73 @@ export async function startCommissionPayment(
       currency: attempt.currency,
     };
   }
+  if (reserved.kind === "uncertain") {
+    const attempt = reserved.attempt;
+    return {
+      kind: "attempt_uncertain",
+      attemptId: attempt.id,
+      errorCode: attempt.failureReason ?? "unknown",
+      redirectUrl: redirectUrlFor(attempt.provider, attempt.gatewayRef, attempt.amountMinor),
+    };
+  }
+  if (reserved.kind === "resume") {
+    // Resume the uncertain attempt in place (same row, same orderId).
+    return driveCommissionGatewayCreate(identity, reserved.attempt, idempotencyKey, callbackBaseUrl, true);
+  }
 
-  // Gateway session creation happens outside any DB transaction.
-  const attempt = reserved.attempt;
+  return driveCommissionGatewayCreate(identity, reserved.attempt, idempotencyKey, callbackBaseUrl);
+}
+
+type CommissionAttemptRow = typeof commissionPaymentAttempts.$inferSelect;
+
+/**
+ * Drives one gateway Create for an already-reserved attempt row (outside any
+ * DB transaction) and persists the outcome with the correct uncertainty
+ * semantics:
+ *  - provider DEFINITELY rejected (provider_rejected / invalid_request /
+ *    provider_unavailable when no credentials respond): attempt → `failed`;
+ *    a fresh key may start a new session afterwards.
+ *  - timeout / lost response / unknown: attempt → `unknown`; NO new gateway
+ *    session may be created for this invoice until reconciliation resolves
+ *    it (a provider without a trackId may still have created the charge).
+ *  - success: attempt → `redirected` with the persisted trackId.
+ * The invoice row itself is NEVER touched here — only a verified callback
+ * settles it.
+ */
+async function driveCommissionGatewayCreate(
+  identity: RlsUserIdentity,
+  attempt: CommissionAttemptRow,
+  idempotencyKey: string,
+  callbackBaseUrl: string,
+  reused = false,
+): Promise<StartCommissionPaymentResult> {
+  // Atomic claim for a resumed (previously uncertain) attempt: exactly one
+  // concurrent retry may drive the gateway Create. The loser of the claim
+  // race observes the live attempt instead of minting a second session.
+  if (attempt.status === "unknown") {
+    const claimed = await withRlsUserTransaction(db, identity, async (tx) => {
+      const [updated] = await tx
+        .update(commissionPaymentAttempts)
+        .set({ status: "created", updatedAt: new Date() })
+        .where(and(eq(commissionPaymentAttempts.id, attempt.id), eq(commissionPaymentAttempts.status, "unknown")))
+        .returning({ id: commissionPaymentAttempts.id });
+      return Boolean(updated);
+    });
+    if (!claimed) {
+      return {
+        kind: "attempt_in_progress",
+        attemptId: attempt.id,
+        provider: attempt.provider,
+        redirectUrl: redirectUrlFor(attempt.provider, attempt.gatewayRef, attempt.amountMinor),
+        amountMinor: attempt.amountMinor,
+        currency: attempt.currency,
+      };
+    }
+  }
+  const providerName = paymentGatewayService.providerName;
   const amountNumber = Number(attempt.amountMinor);
   if (!Number.isSafeInteger(amountNumber)) {
-    await markCommissionAttemptFailed(identity, attempt.id, "amount_out_of_range");
+    await markCommissionAttemptStatus(identity, attempt.id, "reconciliation_required", "amount_out_of_range");
     return { kind: "gateway_unavailable", attemptId: attempt.id, errorCode: "amount_out_of_range" };
   }
   const separator = callbackBaseUrl.includes("?") ? "&" : "?";
@@ -167,12 +270,17 @@ export async function startCommissionPayment(
     attemptId: attempt.id,
     callbackUrl,
     idempotencyKey,
-    description: "پرداخت کمیسیون کاریخو",
+    description: "پرداخت کمیسیون کاریکسو",
   });
 
   if (!created.success || !created.gatewayRef) {
-    await markCommissionAttemptFailed(identity, attempt.id, created.errorCode ?? "create_failed");
-    return { kind: "gateway_unavailable", attemptId: attempt.id, errorCode: created.errorCode ?? "create_failed" };
+    const errorCode = created.errorCode ?? "unknown";
+    if (errorCode === "provider_timeout" || errorCode === "unknown") {
+      await markCommissionAttemptStatus(identity, attempt.id, "unknown", errorCode);
+      return { kind: "attempt_uncertain", attemptId: attempt.id, errorCode, redirectUrl: null };
+    }
+    await markCommissionAttemptFailed(identity, attempt.id, errorCode);
+    return { kind: "gateway_unavailable", attemptId: attempt.id, errorCode };
   }
 
   try {
@@ -180,7 +288,10 @@ export async function startCommissionPayment(
       const [updated] = await tx
         .update(commissionPaymentAttempts)
         .set({ status: "redirected", gatewayRef: created.gatewayRef, updatedAt: new Date() })
-        .where(and(eq(commissionPaymentAttempts.id, attempt.id), eq(commissionPaymentAttempts.status, "created")))
+        .where(and(
+          eq(commissionPaymentAttempts.id, attempt.id),
+          inArray(commissionPaymentAttempts.status, ["created", "unknown"]),
+        ))
         .returning({ id: commissionPaymentAttempts.id });
       if (!updated) throw new Error("COMMISSION_ATTEMPT_STATE_CHANGED");
     });
@@ -199,7 +310,7 @@ export async function startCommissionPayment(
     redirectUrl: created.redirectUrl,
     amountMinor: attempt.amountMinor,
     currency: attempt.currency,
-    reused: false,
+    reused,
   };
 }
 
@@ -275,7 +386,17 @@ export async function confirmCommissionPaymentByTrackId(
       .limit(1);
     if (!attempt) return { kind: "missing" as const };
     if (attempt.status === "succeeded") return { kind: "succeeded" as const, attempt };
-    if (attempt.status === "verifying") return { kind: "verifying" as const, attempt };
+    if (attempt.status === "verifying" || attempt.status === "callback_received") {
+      return { kind: "verifying" as const, attempt };
+    }
+    if (attempt.status === "redirected" || attempt.status === "created" || attempt.status === "unknown") {
+      // Record the provider return before verifying (audit trail); the
+      // verify outcome below decides the terminal state.
+      await tx
+        .update(commissionPaymentAttempts)
+        .set({ status: "callback_received", updatedAt: new Date() })
+        .where(eq(commissionPaymentAttempts.id, attempt.id));
+    }
     const [updated] = await tx
       .update(commissionPaymentAttempts)
       .set({ status: "verifying", updatedAt: new Date() })
@@ -302,6 +423,8 @@ export async function confirmCommissionPaymentByTrackId(
   if (!verified.success) {
     const code = verified.errorCode ?? "unknown";
     if (code === "provider_timeout" || code === "unknown") {
+      // Provider did not answer (or answered unreadably): the payment may
+      // still have settled — uncertain, never a definitive failure.
       await markCommissionAttemptStatus(identity, row.id, "unknown", code);
       return { kind: "unknown", reason: code };
     }
@@ -309,6 +432,8 @@ export async function confirmCommissionPaymentByTrackId(
       await markCommissionAttemptStatus(identity, row.id, "reconciliation_required", code);
       return { kind: "needs_reconciliation", reason: code };
     }
+    // verification_failed (provider states unpaid) and provider_rejected are
+    // definitive answers: this attempt can never settle.
     await markCommissionAttemptFailed(identity, row.id, code);
     return { kind: "failed", reason: code };
   }

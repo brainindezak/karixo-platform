@@ -41,7 +41,7 @@ function PaymentFlow() {
       .then((r) => r.json())
       .then((d) => {
         if (active && d.success && d.data?.workflowVersion === "v2_direct") {
-          showToast("info", "این قرارداد پرداخت مستقیم با متخصص دارد؛ پرداخت کاریخو لازم نیست");
+          showToast("info", "این قرارداد پرداخت مستقیم با متخصص دارد؛ پرداخت کاریکسو لازم نیست");
           router.replace(`/client/requests/${requestId}`);
         }
       })

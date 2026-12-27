@@ -53,6 +53,11 @@ export class ZibalProvider implements PaymentProvider {
           errorCode: "invalid_request",
         };
       }
+      // A network failure / timeout here is UNCERTAIN, not a rejection:
+      // Zibal may have created the transaction (and its trackId) before the
+      // response was lost. Such outcomes must be reported as "unknown" so
+      // the attempt is preserved for reconciliation and never duplicated by
+      // an automatic retry. They are distinguished below by errorCode.
       const res = await fetch("https://gateway.zibal.ir/v1/request", {redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8_000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -65,7 +70,7 @@ export class ZibalProvider implements PaymentProvider {
         }),
       });
 
-      const json: unknown = await res.json();
+      const json: unknown = await res.json().catch(() => null);
       const body = json && typeof json === "object" && !Array.isArray(json)
         ? json as Record<string, unknown>
         : null;
@@ -81,20 +86,35 @@ export class ZibalProvider implements PaymentProvider {
         };
       }
 
+      // Definitive rejections (documented result codes): no transaction was
+      // created. 102 merchant not found / 103 merchant inactive / 104 invalid
+      // merchant / 105 amount below the 1,000-Rial floor / 106 invalid
+      // callback. A 4xx HTTP answer where Zibal still answered is likewise
+      // definitive. Anything else (5xx, unreadable body) is uncertain.
+      const result = typeof body?.result === "number" ? body.result : null;
+      const definitive = (result !== null && [102, 103, 104, 105, 106].includes(result))
+        || (res.status >= 400 && res.status < 500);
       return {
         success: false,
         gatewayRef: "",
         redirectUrl: "",
-          message: typeof body?.message === "string" ? body.message : `خطای درگاه زیبال (کد ${String(body?.result ?? "نامشخص")})`,
-        errorCode: "provider_unavailable",
+        // Never relay raw provider text to the user; the result code alone
+        // is enough for operator diagnosis in server logs.
+        message: definitive
+          ? "درگاه پرداخت درخواست را نپذیرفت"
+          : "نتیجه ایجاد پرداخت در درگاه نامشخص است؛ وضعیت بررسی می‌شود",
+        errorCode: definitive ? "provider_rejected" : "unknown",
       };
-    } catch {
+    } catch (err) {
+      const timedOut = err instanceof Error && (err.name === "TimeoutError" || /timeout|abort/i.test(err.message));
       return {
         success: false,
         gatewayRef: "",
         redirectUrl: "",
-        message: "خطا در ارتباط با درگاه پرداخت زیبال",
-        errorCode: "provider_unavailable",
+        message: timedOut
+          ? "نتیجه ایجاد پرداخت در درگاه نامشخص است؛ وضعیت بررسی می‌شود"
+          : "خطا در ارتباط با درگاه پرداخت زیبال",
+        errorCode: timedOut ? "provider_timeout" : "unknown",
       };
     }
   }
@@ -106,8 +126,12 @@ export class ZibalProvider implements PaymentProvider {
     try {
       const proof=await this.verifyIdentityCheckout(input.gatewayRef,input.attemptId,input.amount);
       if (proof.kind==="confirmed") return {success:true,paidAmount:proof.paidAmount,message:"پرداخت در زیبال تأیید شد",errorCode:"none"};
+      // retry: transient/unreadable provider answer — outcome is UNCERTAIN,
+      // never a definitive failure. review: evidence exists but does not bind
+      // to this attempt — reconciliation territory (signature_invalid maps
+      // there upstream). unpaid: Zibal states the order was not paid.
       return {success:false,message:"پرداخت هنوز با سند کامل زیبال تأیید نشده است",
-        errorCode:proof.kind==="retry"?"provider_unavailable":"verification_failed"};
+        errorCode:proof.kind==="retry"?"unknown":proof.kind==="review"?"signature_invalid":"verification_failed"};
     } catch {
       return {success:false,message:"سند پرداخت زیبال قابل تأیید نیست",errorCode:"verification_failed"};
     }

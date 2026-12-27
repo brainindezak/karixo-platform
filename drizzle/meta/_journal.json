@@ -900,6 +900,13 @@
       "when": 1798977600000,
       "tag": "0138_phone_visibility_cancellations_and_deletion_anonymize",
       "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "7",
+      "when": 1799064000000,
+      "tag": "0139_conversation_archive_and_request_cancel",
+      "breakpoints": true
     }
   ]
 }

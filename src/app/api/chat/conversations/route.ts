@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, count, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { chatParticipantStateEnabled, chatPrivacyFiltersEnabled, personalArchiveStatus, visibleChatMessage, personalLatestMessage } from "../../_lib/chat-personal";
 import { decodeChatCursor } from "@/core/chat-cursor";
 import { db } from "@/db";
@@ -9,10 +9,13 @@ import { effectivePhoneVisible } from "@/core/chat/phoneVisibility";
 import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, readChatJson, withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
+import { maybeArchivePendingConversation } from "../../_lib/chat-archive";
 
 export interface ConversationOutput {
   id: string;
   archived: boolean;
+  /** Platform archive stamp (0139): set when the linked project finalized. */
+  archivedAt: string | null;
   closed: boolean;
   participantIds: string[];
   participantName: string;
@@ -73,6 +76,24 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
 
   const membership = or(eq(conversations.customerId, userId), specialistProfileId ? eq(conversations.specialistId, specialistProfileId) : undefined);
   const archiveStatus = personalArchiveStatus(userId, privacy);
+  // Participants never see platform-archived conversations (0139) in their
+  // active lists; RLS enforces the same at the data layer. A conversation
+  // whose archive was deferred by an open dispute is completed lazily here
+  // (in its own short transaction) so it disappears as soon as the case
+  // closes, even without any participant read.
+  const isStaffReader = ["support_agent", "admin", "super_admin"].includes(role);
+  if (!isStaffReader) {
+    const pendingRows = (await db.execute<{ id: string }>(sql`
+      SELECT c.id FROM public.conversations c
+       WHERE c.archived_at IS NULL
+         AND coalesce((c.archive_meta->>'pendingArchive')::boolean, false)
+         AND (c.customer_id = ${userId} OR c.specialist_id = ${specialistProfileId})
+       ORDER BY c.updated_at DESC LIMIT 5`)).rows;
+    for (const p of pendingRows) {
+      if (typeof p.id !== "string") continue;
+      await db.transaction(async (tx) => { await maybeArchivePendingConversation(tx, p.id); });
+    }
+  }
   const rawRows = await db
     .select({
       conversation: conversations,
@@ -90,6 +111,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
     .leftJoin(serviceContracts, and(eq(serviceContracts.requestId, requests.id),
       eq(serviceContracts.customerUserId, conversations.customerId), eq(serviceContracts.specialistId, conversations.specialistId)))
     .where(and(membership, filter,
+      isStaffReader ? undefined : isNull(conversations.archivedAt),
       !filter ? sql`${archiveStatus} = ${archive}` : undefined,
       cursor ? sql`(${conversations.updatedAt}, ${conversations.id}) < (${cursor.at}::timestamptz, ${cursor.id})` : undefined,
       q ? sql`(strpos(lower(coalesce(${requests.title}, '')), lower(${q})) > 0 OR EXISTS (
@@ -200,7 +222,8 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
     return {
       id: conv.id,
       archived: row.archived,
-      closed: !conv.isActive || conv.status !== "active",
+      archivedAt: conv.archivedAt?.toISOString() ?? null,
+      closed: !conv.isActive || conv.status !== "active" || Boolean(conv.archivedAt),
       participantIds: [conv.customerId ?? "", specialistUser.userId ?? ""].filter(Boolean),
       participantName,
       participantRole,
@@ -213,7 +236,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       counterpartPhoneVisible,
       isBlocked,
       blockedByMe: Boolean(counterpartUserId && blockedPairs.has(`${userId}:${counterpartUserId}`)),
-      canSend: Boolean(counterpartUserId && !isBlocked && conv.isActive && conv.status === "active"),
+      canSend: Boolean(counterpartUserId && !isBlocked && conv.isActive && conv.status === "active" && !conv.archivedAt),
       lastMessagePreview: row.latest?.preview ?? (conv.bookingId && !conv.lastMessageAt ? "گفتگوی رزرو" : privacy ? null : conv.lastMessagePreview),
       lastMessageAt: privacy ? row.latest?.at ?? null : conv.lastMessageAt?.toISOString() ?? null,
       unreadCount: unreadByConv.get(conv.id) ?? 0,

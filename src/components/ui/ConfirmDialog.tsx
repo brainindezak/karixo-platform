@@ -14,6 +14,8 @@ interface ConfirmDialogProps {
   cancelText?: string;
   variant?: "danger" | "warning" | "info" | "success";
   loading?: boolean;
+  /** Optional extra content (e.g. a reason textarea) above the buttons. */
+  children?: React.ReactNode;
 }
 
 const variantIcons = {
@@ -33,6 +35,7 @@ export function ConfirmDialog({
   cancelText = "انصراف",
   variant = "danger",
   loading,
+  children,
 }: ConfirmDialogProps) {
   const meta = variantIcons[variant];
   return (
@@ -43,6 +46,7 @@ export function ConfirmDialog({
         </div>
         <h3 className="text-lg font-bold mb-2">{title}</h3>
         {description && <p className="text-sm text-text-secondary mb-6">{description}</p>}
+        {children && <div className="mb-6 text-start">{children}</div>}
         <div className="flex gap-2">
           <Button
             variant={variant === "danger" ? "danger" : "primary"}

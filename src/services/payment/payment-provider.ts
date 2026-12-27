@@ -22,6 +22,14 @@ export type PaymentErrorCode =
   | "signature_invalid"
   | "duplicate"
   | "refund_failed"
+  /**
+   * The provider answered DEFINITIVELY: no transaction was created and none
+   * can be settled later by this attempt (e.g. an invalid merchant or a
+   * malformed callback URL rejected by the gateway). Distinct from
+   * "provider_unavailable"/"unknown", which mean the outcome cannot be
+   * proven and must be treated as uncertain (never as a final failure).
+   */
+  | "provider_rejected"
   | "unknown";
 
 export interface CreatePaymentInput {

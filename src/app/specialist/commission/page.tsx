@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { AlertTriangle, CheckCircle2, CreditCard, Hourglass, Loader2, ReceiptText } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CreditCard, Hourglass, Loader2, Lock, ReceiptText, RefreshCw } from "lucide-react";
 import { AppPage } from "@/components/layout/AppPage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { authHeaders } from "@/components/auth/session";
@@ -48,7 +48,7 @@ async function postCommissionPayment(invoiceId: string, key: string) {
     body: JSON.stringify({ invoiceId, idempotencyKey: key }),
   });
   const data = await res.json().catch(() => null);
-  return { ok: res.ok, data };
+  return { ok: res.ok, status: res.status, data };
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -58,6 +58,21 @@ const STATUS_LABEL: Record<string, string> = {
   voided: "ابطال شده",
 };
 
+const ATTEMPT_LABEL: Record<string, string> = {
+  created: "ایجاد شده",
+  redirected: "در انتظار پرداخت در درگاه",
+  callback_received: "بازگشت از درگاه",
+  verifying: "در حال تأیید پرداخت",
+  succeeded: "پرداخت موفق",
+  failed: "ناموفق",
+  unknown: "نتیجه نامشخص — در حال بررسی",
+  reconciliation_required: "نیازمند بررسی پشتیبانی",
+};
+
+function latestAttempt(invoice: CommissionInvoice): CommissionAttempt | undefined {
+  return invoice.attempts[invoice.attempts.length - 1];
+}
+
 function CommissionPageInner() {
   const searchParams = useSearchParams();
   const paymentResult = searchParams.get("payment");
@@ -66,6 +81,7 @@ function CommissionPageInner() {
   const [invoices, setInvoices] = useState<CommissionInvoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [uncertainByInvoice, setUncertainByInvoice] = useState<Record<string, string>>({});
   const [payingId, setPayingId] = useState<string | null>(null);
   const [idempotencyKeys, setIdempotencyKeys] = useState<Record<string, string>>({});
 
@@ -108,6 +124,24 @@ function CommissionPageInner() {
       }
       const outcome = secondKey ? await postCommissionPayment(invoice.id, secondKey) : first;
       const { ok: resOk, data } = outcome;
+
+      // Uncertain gateway outcome (timeout/lost response): the attempt is
+      // preserved for reconciliation. Offer the persisted gateway link when
+      // one exists; otherwise the invoice stays visibly "under review" and a
+      // fresh payment must NOT be started (duplicate-charge guard).
+      if (data?.error === "PAYMENT_UNCERTAIN") {
+        const redirectUrl: string | undefined = data.data?.redirectUrl;
+        if (redirectUrl) {
+          window.location.assign(redirectUrl);
+          return;
+        }
+        setUncertainByInvoice((prev) => ({
+          ...prev,
+          [invoice.id]: "نتیجه پرداخت در درگاه نامشخص است و در حال بررسی است؛ تا تعیین تکلیف، پرداخت دیگری انجام ندهید. بدهی شما بدون تغییر باقی مانده است.",
+        }));
+        void load();
+        return;
+      }
       if (!resOk || !data?.success) {
         setError(data?.message || "ایجاد پرداخت ناموفق بود؛ بدون تغییر وضعیت بدهی دوباره تلاش کنید");
         return;
@@ -145,8 +179,8 @@ function CommissionPageInner() {
   return (
     <AppPage>
       <PageHeader
-        title="کمیسیون کاریخو"
-        description="کمیسیون هر پروژه هنگام «تأیید پایان خدمت» توسط متخصص صادر می‌شود و تا پرداخت آن، دسترسی شما به صفحات سایت محدود است و فقط همین صفحه در دسترس می‌ماند. مبلغ خدمت مستقیماً بین شما و مشتری جابه‌جا می‌شود و کاریخو آن را دریافت نمی‌کند."
+        title="کمیسیون کاریکسو"
+        description="کمیسیون هر پروژه هنگام «تأیید پایان خدمت» توسط متخصص صادر می‌شود. تا پرداخت آن، دسترسی شما به صفحات سایت محدود است و فقط همین صفحه در دسترس می‌ماند. مبلغ خدمت مستقیماً بین شما و مشتری جابه‌جا می‌شود و کاریکسو آن را دریافت نمی‌کند."
       />
 
       {paymentResult === "success" && (
@@ -189,8 +223,12 @@ function CommissionPageInner() {
         <div className="space-y-4">
           {invoices.map((invoice) => {
             const payable = invoice.status === "issued" || invoice.status === "overdue";
+            const last = latestAttempt(invoice);
+            const uncertain = Boolean(last && ["unknown", "reconciliation_required"].includes(last.status)) || Boolean(uncertainByInvoice[invoice.id]);
+            const hasLiveAttempt = uncertain || Boolean(last && ["created", "redirected", "callback_received", "verifying"].includes(last.status));
+            const paid = invoice.status === "paid";
             return (
-              <section key={invoice.id} className="surface-card space-y-3 p-5">
+              <section key={invoice.id} className="surface-card space-y-4 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-bold">
                     <ReceiptText size={18} />
@@ -198,7 +236,7 @@ function CommissionPageInner() {
                   </div>
                   <span
                     className={`rounded-full px-3 py-1 text-xs font-bold ${
-                      invoice.status === "paid"
+                      paid
                         ? "bg-green-500/15 text-green-300"
                         : invoice.status === "voided"
                           ? "bg-zinc-500/15 text-zinc-300"
@@ -208,10 +246,16 @@ function CommissionPageInner() {
                     {STATUS_LABEL[invoice.status] ?? invoice.status}
                   </span>
                 </div>
-                <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+
+                <div className="rounded-xl bg-bg-secondary/60 p-4 text-center">
+                  <div className="text-xs text-text-secondary">مبلغ کمیسیون</div>
+                  <div className="mt-1 text-2xl font-extrabold">{formatToman(invoice.amountMinor)} <span className="text-sm font-bold">تومان</span></div>
+                </div>
+
+                <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
                   <div>
-                    <dt className="text-text-secondary">مبلغ کمیسیون</dt>
-                    <dd className="font-bold">{formatToman(invoice.amountMinor)} تومان</dd>
+                    <dt className="text-text-secondary">شماره صورتحساب</dt>
+                    <dd className="font-bold">{invoice.invoiceNumber}</dd>
                   </div>
                   <div>
                     <dt className="text-text-secondary">تاریخ صدور</dt>
@@ -221,30 +265,68 @@ function CommissionPageInner() {
                     <dt className="text-text-secondary">مهلت پرداخت</dt>
                     <dd>{formatJalaliDateTime(invoice.dueAt)}</dd>
                   </div>
-                  <div>
-                    <dt className="text-text-secondary">قرارداد</dt>
-                    <dd className="truncate" title={invoice.contractId}>{invoice.contractId}</dd>
-                  </div>
                 </dl>
+
+                {last && (
+                  <p className={`flex items-center gap-2 rounded-lg p-3 text-xs ${
+                    last.status === "succeeded" || paid
+                      ? "bg-green-500/10 text-green-200"
+                      : ["unknown", "reconciliation_required"].includes(last.status)
+                        ? "bg-amber-500/10 text-amber-100"
+                        : "bg-bg-secondary/60 text-text-secondary"
+                  }`}>
+                    {last.status === "succeeded" || paid
+                      ? <CheckCircle2 className="shrink-0" size={14} />
+                      : ["unknown", "reconciliation_required"].includes(last.status)
+                        ? <Hourglass className="shrink-0" size={14} />
+                        : <CreditCard className="shrink-0" size={14} />}
+                    <span>
+                      آخرین تلاش پرداخت: {ATTEMPT_LABEL[last.status] ?? last.status}
+                      {last.provider === "zibal" ? " (درگاه زیبال)" : ""}
+                    </span>
+                  </p>
+                )}
+
+                {payable && uncertain && (
+                  <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 p-3 text-xs text-amber-100">
+                    <Hourglass className="mt-0.5 shrink-0" size={14} />
+                    <span>{uncertainByInvoice[invoice.id] ?? "نتیجه آخرین پرداخت در درگاه نامشخص است و در حال بررسی است؛ تا تعیین تکلیف، پرداخت دیگری انجام ندهید. بدهی شما بدون تغییر باقی مانده است."}</span>
+                  </p>
+                )}
+
                 {payable && (
                   <>
                     <p className="flex items-start gap-2 rounded-lg bg-amber-500/10 p-3 text-xs text-amber-100">
-                      <AlertTriangle className="mt-0.5 shrink-0" size={14} />
+                      <Lock className="mt-0.5 shrink-0" size={14} />
                       <span>تا پرداخت این کمیسیون، دسترسی شما به صفحات سایت محدود است و فقط همین صفحه در دسترس شماست؛ پس از پرداخت موفق، محدودیت بلافاصله برداشته می‌شود.</span>
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => void payInvoice(invoice)}
-                      disabled={payingId === invoice.id}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-bold text-white disabled:opacity-60"
-                    >
-                      {payingId === invoice.id ? <Loader2 className="animate-spin" size={18} /> : <CreditCard size={18} />}
-                      پرداخت کمیسیون از درگاه بانکی
-                    </button>
+                    {uncertain ? (
+                      <button
+                        type="button"
+                        onClick={() => void load()}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-500/50 px-5 py-3 text-sm font-bold text-amber-200 sm:w-auto"
+                      >
+                        <RefreshCw size={16} />
+                        بررسی دوباره وضعیت
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void payInvoice(invoice)}
+                        disabled={payingId === invoice.id}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent px-5 py-3 text-sm font-bold text-white disabled:opacity-60 sm:w-auto"
+                      >
+                        {payingId === invoice.id ? <Loader2 className="animate-spin" size={18} /> : <CreditCard size={18} />}
+                        {hasLiveAttempt ? "ادامه پرداخت در درگاه بانکی" : "پرداخت کمیسیون از درگاه بانکی"}
+                      </button>
+                    )}
                   </>
                 )}
-                {invoice.status === "paid" && invoice.paidAt && (
-                  <p className="text-xs text-text-secondary">پرداخت قطعی ثبت شد: {formatJalaliDateTime(invoice.paidAt)}</p>
+                {paid && invoice.paidAt && (
+                  <p className="flex items-center gap-2 text-xs text-green-300">
+                    <CheckCircle2 size={14} />
+                    پرداخت قطعی ثبت شد: {formatJalaliDateTime(invoice.paidAt)}
+                  </p>
                 )}
                 {invoice.attempts.length > 0 && (
                   <details className="text-xs text-text-secondary">
@@ -252,7 +334,7 @@ function CommissionPageInner() {
                     <ul className="mt-2 space-y-1">
                       {invoice.attempts.map((attempt) => (
                         <li key={attempt.id}>
-                          {formatJalaliDateTime(attempt.createdAt)} — {attempt.status} ({attempt.provider})
+                          {formatJalaliDateTime(attempt.createdAt)} — {ATTEMPT_LABEL[attempt.status] ?? attempt.status}{attempt.provider === "zibal" ? " (درگاه زیبال)" : ""}
                         </li>
                       ))}
                     </ul>

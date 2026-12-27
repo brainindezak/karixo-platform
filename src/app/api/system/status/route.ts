@@ -5,6 +5,7 @@ import { isProductionRuntime } from "@/core/dev/devMode";
 import { configuredS3Provider, isS3WriteProvider } from "@/services/storage/arvan-s3";
 import { LocalDiskStorageProvider } from "@/services/storage/disk";
 import { allowMockPaymentProvider } from "@/services/payment/payment-provider";
+import { zibalLiveConfigured } from "@/services/payment/payment-service";
 
 type ReadinessState = "healthy" | "configured" | "simulated" | "unconfigured";
 type ServiceStatus = { ok: boolean; state: ReadinessState; message: string; latencyMs?: number };
@@ -54,6 +55,11 @@ export async function GET(req: NextRequest) {
   const hasGatewayCredentials = Boolean(process.env.ZIBAL_MERCHANT_KEY || process.env.ZARINPAL_MERCHANT_ID);
   const paymentMock = allowMockPaymentProvider() &&
     (requestedGateway === "mock" || (!requestedGateway && !hasGatewayCredentials));
+  // Presence-only health signal (never the key itself): live Zibal routing
+  // opens only under the same complete-configuration gate the payment
+  // service enforces, so this status cannot claim "configured" while the
+  // gateway would actually fail closed.
+  const zibalReady = zibalLiveConfigured() && (requestedGateway === "zibal" || !requestedGateway) && !process.env.ZARINPAL_MERCHANT_ID;
 
   const services: Record<string, ServiceStatus> = {
     api: { ok: true, state: "healthy", latencyMs: Date.now() - startedAt, message: "این endpoint پاسخ داد؛ سلامت سایر مسیرها جداگانه پایش نشده است" },
@@ -63,7 +69,9 @@ export async function GET(req: NextRequest) {
       : { ok: false, state: "unconfigured", message: "اعتبارنامه یا شناسه الگوی ملی‌پیامک کامل نیست؛ در هیچ محیطی بر ارسال واقعی ادعا نمی‌شود" },
     payment: paymentMock
       ? { ok: false, state: "simulated", message: "درگاه پرداخت شبیه‌سازی‌شده است و اثبات پرداخت واقعی نیست" }
-      : { ok: false, state: "unconfigured", message: "اتصال پرداخت واقعی تا تأیید قرارداد رسمی provider فعال نیست" },
+      : zibalReady
+        ? { ok: true, state: "configured", message: "درگاه زیبال با پیکربندی کامل فعال است؛ اتصال زنده در این بررسی آزمایش نمی‌شود" }
+        : { ok: false, state: "unconfigured", message: "پیکربندی کامل درگاه واقعی (شناسه پذیرنده و مبدأ HTTPS) ثبت نشده است" },
     chat: realtimeConfigured
       ? { ok: true, state: "configured", message: "تنظیمات Supabase Realtime موجود است؛ اتصال زنده اینجا probe نمی‌شود" }
       : { ok: false, state: "unconfigured", message: "تنظیمات Supabase Realtime کامل نیست" },

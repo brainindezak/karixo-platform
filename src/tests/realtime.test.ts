@@ -133,6 +133,14 @@ async function main() {
     mapPostgresChange({ table: "escrows", eventType: "INSERT", new: {} }) === null &&
       mapPostgresChange({ table: "messages" }) === null
   );
+  check("conversation archive update maps to conversation:archived invalidation only", (() => {
+    const event = mapPostgresChange({ table: "conversations", eventType: "UPDATE", new: { id: "conv-1", archived_at: "2026-12-22T00:00:00Z", status: "closed" } });
+    return event?.type === "conversation:archived" && event.conversationId === "conv-1" && Object.keys(event.payload).length === 0;
+  })());
+  check(
+    "conversation updates without archived_at do not map",
+    mapPostgresChange({ table: "conversations", eventType: "UPDATE", new: { id: "conv-1", archived_at: null } }) === null
+  );
   check(
     "channel taxonomy constants exported",
     REALTIME_CHANNELS.messages.length > 0 &&

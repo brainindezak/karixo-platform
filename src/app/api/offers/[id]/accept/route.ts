@@ -28,7 +28,24 @@ export async function POST(
 
   try {
     // Atomic accept: offer status + request state must commit together.
-    const result = await db.transaction(async (tx) => {
+    // Lock order (request row → offer row) mirrors the customer request
+    // cancellation path, so a concurrent accept-vs-cancel race serializes
+    // on the request row instead of deadlocking: exactly one operation
+    // wins, the other re-reads the committed state and gets a clean 409.
+    const runAcceptTx = () => db.transaction(async (tx) => {
+      const [offerPeek] = await tx
+        .select({ requestId: offers.requestId })
+        .from(offers)
+        .where(eq(offers.id, id))
+        .limit(1);
+      if (!offerPeek) return { kind: "not_found" as const };
+      const [requestPeek] = await tx
+        .select({ id: requests.id })
+        .from(requests)
+        .where(eq(requests.id, offerPeek.requestId))
+        .for("update")
+        .limit(1);
+      if (!requestPeek) return { kind: "request_not_found" as const };
       const [offer] = await tx
         .select()
         .from(offers)
@@ -59,7 +76,9 @@ export async function POST(
       if (offer.status === "accepted") {
         return { kind: "already_accepted" as const };
       }
-      if (offer.status === "withdrawn" || offer.status === "rejected") {
+      // Expired offers (request cancelled/closed without a decision) can
+      // never be accepted later, whatever the request state now says.
+      if (offer.status === "withdrawn" || offer.status === "rejected" || offer.status === "expired") {
         return { kind: "not_acceptable" as const };
       }
 
@@ -164,6 +183,17 @@ export async function POST(
 
       return { kind: "ok" as const, offerId: id, specialistId: offer.specialistId };
     });
+    // One retry on a serialization deadlock (40P01): the competing
+    // transaction (e.g. customer cancellation) has committed by then, so
+    // the retry re-reads the winner's state and answers with a clean 409.
+    let result: Awaited<ReturnType<typeof runAcceptTx>>;
+    try {
+      result = await runAcceptTx();
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
+      if (code !== "40P01") throw err;
+      result = await runAcceptTx();
+    }
 
     switch (result.kind) {
       case "not_found":
@@ -223,7 +253,7 @@ export async function POST(
         });
         return NextResponse.json({
           success: true,
-          message: "پیشنهاد پذیرفته شد. پروژه در فضای کاری مشترک فعال شد؛ پرداخت مبلغ خدمت مستقیماً با متخصص است و نیازی به پرداخت در کاریخو نیست.",
+          message: "پیشنهاد پذیرفته شد. پروژه در فضای کاری مشترک فعال شد؛ پرداخت مبلغ خدمت مستقیماً با متخصص است و نیازی به پرداخت در کاریکسو نیست.",
           data: { offerId: result.offerId, status: "accepted", nextStep: "workspace" },
         });
     }

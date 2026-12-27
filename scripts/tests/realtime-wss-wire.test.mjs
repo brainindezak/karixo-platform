@@ -30,6 +30,10 @@ if (!cert) {
     const errors = [];
     process.env.SUPABASE_JWT_SECRET = 'loopback-fixture-not-a-deployment-secret';
     const { mintRealtimeToken, verifyRealtimeToken } = await import('../../src/core/realtime/supabaseJwt.ts');
+    const { REALTIME_CHANNELS } = await import('../../src/core/realtime/channelTypes.ts');
+    // transport:subscribed fires once per joined channel; derive the count
+    // from the taxonomy instead of hardcoding the channel list.
+    const channelCount = Object.keys(REALTIME_CHANNELS).length;
     ws.on('connection', (socket, req) => {
       if (!req.socket.encrypted) errors.push('not TLS');
       const conn = { socket, joins: new Map() };
@@ -80,18 +84,18 @@ if (!cert) {
           } }]));
         };
         const release = wsService.connect('alice');
-        await waitFor(() => subscriptions.length === 2);
+        await waitFor(() => subscriptions.length === channelCount);
         assert.ok([...connections[0].joins.values()].every(join => join.subject === 'alice'));
         send(connections[0], 'first');
         await waitFor(() => events.length === 1);
         connections[0].socket.terminate();
-        await waitFor(() => connections.length >= 2 && subscriptions.length === 4);
+        await waitFor(() => connections.length >= 2 && subscriptions.length === channelCount * 2);
         assert.ok([...connections[1].joins.values()].every(join => join.subject === 'alice'));
         send(connections[1], 'rejoined');
         await waitFor(() => events.length === 2);
         wsService.connect('bob');
         release(); // late cleanup cannot close Bob's connection
-        await waitFor(() => subscriptions.includes('b') && connections.at(-1).joins.size === 2);
+        await waitFor(() => subscriptions.includes('b') && connections.at(-1).joins.size === channelCount);
         assert.ok([...connections.at(-1).joins.values()].every(join => join.subject === 'bob'));
         send(connections.at(-1), 'new-identity');
         await waitFor(() => events.length === 3);

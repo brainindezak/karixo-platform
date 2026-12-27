@@ -37,10 +37,15 @@ export async function authorizeChatAttachment(messageId: string, caller: { id: s
     senderId: messages.senderId,
     customerId: conversations.customerId,
     specialistUserId: specialistProfiles.userId,
+    archivedAt: conversations.archivedAt,
   }).from(messages)
     .innerJoin(conversations, eq(messages.conversationId, conversations.id))
     .leftJoin(specialistProfiles, eq(conversations.specialistId, specialistProfiles.id))
     .where(and(eq(messages.id, messageId), visibleChatMessage(caller.id, await chatPrivacyFiltersEnabled()))).limit(1);
+  // Platform-archived conversations (0139): participants lose attachment
+  // access together with the thread; staff retrieval goes through the
+  // audited admin archive endpoints, never this participant route.
+  if (row?.archivedAt) return null;
   if (!row?.attachmentUrl || (row.customerId !== caller.id && !(caller.role === "specialist" && row.specialistUserId === caller.id))) return null;
   return resolveChatFile(row.senderId, null, row.attachmentUrl);
 }

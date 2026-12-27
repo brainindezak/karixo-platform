@@ -196,7 +196,7 @@ export async function createPaymentForRequest(
   // Legacy v1_escrow contracts keep the historical escrow flow unchanged.
   if (contract?.workflowVersion === "v2_direct") return {
     ok: false, status: 409, error: "DIRECT_PAYMENT_MODEL",
-    message: "این قرارداد پرداخت مستقیم دارد؛ مبلغ خدمت مستقیماً به متخصص پرداخت می‌شود و پرداخت کاریخو لازم نیست",
+    message: "این قرارداد پرداخت مستقیم دارد؛ مبلغ خدمت مستقیماً به متخصص پرداخت می‌شود و پرداخت کاریکسو لازم نیست",
   };
   if (!contract && request.selectedSpecialistId) {
     // A missing contract for an already-accepted offer is a pre-v2 legacy

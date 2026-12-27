@@ -45,6 +45,7 @@ interface Props {
 export function RequestWorkflowActions({ requestId, status, role, onTransitioned }: Props) {
   const router = useRouter();
   const [pending, setPending] = useState<RequestAction | null>(null);
+  const [cancelReason, setCancelReason] = useState("");
   const [loading, setLoading] = useState(false);
 
   // Payment is fully system-driven: manual request_payment/confirm_payment
@@ -85,7 +86,10 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
       const res = await fetch("/api/workflows/request-transition", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ requestId, currentStatus: status, action: pending }),
+        body: JSON.stringify({
+          requestId, currentStatus: status, action: pending,
+          ...(pending === "cancel" && cancelReason.trim() ? { cancelReason: cancelReason.trim().slice(0, 1000) } : {}),
+        }),
       });
       const data = await res.json();
 
@@ -142,11 +146,31 @@ export function RequestWorkflowActions({ requestId, status, role, onTransitioned
         onClose={() => setPending(null)}
         onConfirm={runAction}
         title={pending ? `${actionLabels[pending]}؟` : ""}
-        description="این عملیات وضعیت درخواست را تغییر می‌دهد."
-        confirmText="تایید و اجرا"
+        description={pending === "cancel"
+          ? "با لغو، درخواست از بازار کاری حذف می‌شود، پیشنهادهای دریافتی و دعوت‌ها بسته می‌شوند و متخصصان مربوطه مطلع می‌گردند. اگر پیشنهادی را پذیرفته باشید، لغو باید از مسیر لغو قرارداد انجام شود."
+          : "این عملیات وضعیت درخواست را تغییر می‌دهد."}
+        confirmText={pending === "cancel" ? "بله، لغو شود" : "تایید و اجرا"}
         variant={pending && destructiveActions.includes(pending) ? "danger" : "warning"}
         loading={loading}
-      />
+      >
+        {pending === "cancel" && (
+          <div>
+            <label htmlFor="workflow-cancel-reason" className="mb-1 block text-xs font-bold text-text-secondary">
+              دلیل لغو (اختیاری)
+            </label>
+            <textarea
+              id="workflow-cancel-reason"
+              aria-label="دلیل لغو درخواست"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value.slice(0, 1000))}
+              rows={3}
+              maxLength={1000}
+              placeholder="دلیل لغو درخواست"
+              className="w-full rounded-xl border border-border bg-bg-secondary px-3 py-2 text-xs text-text outline-none focus:border-danger"
+            />
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }

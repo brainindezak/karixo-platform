@@ -835,6 +835,12 @@ export const requests = pgTable("requests", {
   completionNote: text("completion_note"),
   completionEvidence: jsonb("completion_evidence").$type<string[]>().notNull().default([]),
   completedAt: timestamp("completed_at", { withTimezone: true }),
+  // Customer request cancellation BEFORE any offer acceptance (0139):
+  // the reason is preserved in history for the customer and the platform.
+  // Once an offer is accepted / a contract exists, cancellation goes
+  // through the separate contract-cancellations flow (0138) instead.
+  cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+  cancelReason: text("cancel_reason"),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -962,6 +968,22 @@ export const conversations = pgTable(
     // participant's global users.show_phone_in_chat default (OFF).
     customerShowPhone: boolean("customer_show_phone"),
     specialistShowPhone: boolean("specialist_show_phone"),
+    // Platform archive (0139): set when the linked project reaches its final
+    // state. Archived conversations leave BOTH participants' active lists
+    // and become unreadable to them (RLS + API), while the messages,
+    // attachments and history are preserved untouched for permission-scoped
+    // staff retrieval (disputes/support/audit). Archive is NEVER deletion.
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    archiveMeta: jsonb("archive_meta").$type<{
+      reason?: string;
+      requestId?: string | null;
+      bookingId?: string | null;
+      contractId?: string | null;
+      // Completion reached finalization while a dispute/support case was
+      // open: archival is deferred until the case closes (re-checked lazily
+      // on participant reads, and by the dispute-decision hook).
+      pendingArchive?: boolean;
+    }>(),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

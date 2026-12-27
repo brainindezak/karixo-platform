@@ -143,7 +143,7 @@ export async function requireCallerUser(
         res: NextResponse.json(
           {
             error: "SPECIALIST_COMMISSION_DUE",
-            message: "دسترسی حساب شما تا پرداخت کمیسیون کاریخو محدود شده است. برای ادامه، کمیسیون را پرداخت کنید.",
+            message: "دسترسی حساب شما تا پرداخت کمیسیون کاریکسو محدود شده است. برای ادامه، کمیسیون را پرداخت کنید.",
             data: { paymentPath: COMMISSION_PAYMENT_PATH },
           },
           { status: 423 },
@@ -268,6 +268,9 @@ export interface RequestOutput {
   preferredDate?: string;
   selectedSpecialistId?: string;
   selectedOfferId?: string;
+  /** Customer pre-acceptance cancellation (0139) — history fields. */
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   selectedOffer?: {
     id: string;
     price: number;
@@ -456,6 +459,8 @@ export async function fetchRequestDetail(
     preferredDate: r.preferredDate?.toISOString(),
     selectedSpecialistId: r.selectedSpecialistId ?? undefined,
     selectedOfferId: r.selectedOfferId ?? undefined,
+    cancelledAt: r.cancelledAt?.toISOString() ?? null,
+    cancelReason: r.cancelReason ?? null,
     selectedOffer,
   };
   return output;
