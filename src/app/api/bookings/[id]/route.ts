@@ -12,6 +12,7 @@ import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMac
 import { withRlsUserTransaction } from "@/db/rls-identity";
 import { extractIp } from "@/core/utils/userAgent";
 import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
+import { contractHasCommissionObligation } from "../../_lib/contract-cancellation";
 
 /** Internal: a payment landed while this transition waited for the row lock. */
 class BookingPaymentRaceError extends Error {
@@ -115,6 +116,30 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       (location != null && (!Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
         Math.abs(location.lat) > 90 || Math.abs(location.lng) > 180))) {
     return NextResponse.json({ error: "VALIDATION", message: "اطلاعات عملیات نامعتبر است" }, { status: 400 });
+  }
+
+  // Anti-evasion guard (0138): a v2 direct booking settles commission at the
+  // specialist's completion declaration. Cancelling from the declared state
+  // (waiting_confirmation) or with any non-voided commission invoice would
+  // erase that obligation — refused; the dispute path stays available.
+  // Pre-start reservation cancellation (pending/confirmed/paid) is unchanged.
+  if (action === "cancel_by_client" || action === "cancel_by_specialist") {
+    const [bContract] = await db.select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion })
+      .from(serviceContracts).where(eq(serviceContracts.bookingId, id)).limit(1);
+    if (bContract) {
+      if (await contractHasCommissionObligation(db, bContract.id)) {
+        return NextResponse.json({
+          error: "COMMISSION_OBLIGATION_ACTIVE",
+          message: "برای این رزرو تعهد کمیسیون ثبت شده است؛ لغو نمی‌تواند آن را از بین ببرد. موضوع را از مسیر اختلاف و پشتیبانی پیگیری کنید.",
+        }, { status: 409 });
+      }
+      if (bContract.workflowVersion === "v2_direct" && booking.status === "waiting_confirmation") {
+        return NextResponse.json({
+          error: "CANCELLATION_NOT_AVAILABLE",
+          message: "پایان خدمت توسط متخصص اعلام شده است؛ لغو در این مرحله ممکن نیست. در صورت نارضایتی، اختلاف را ثبت کنید.",
+        }, { status: 409 });
+      }
+    }
   }
 
   const moneyBoundary = await withRlsUserTransaction(db,

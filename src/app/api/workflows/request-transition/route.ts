@@ -146,6 +146,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Post-acceptance cancellation is a mutual, evidence-preserving process
+    // (0138 contract_cancellations), never a unilateral status flip. The
+    // generic cancel action remains available for PRE-acceptance states
+    // (created / waiting_for_offers / offers_received) only.
+    if (action === "cancel" && !isStaff && request.selectedSpecialistId) {
+      const contract = await getContractByRequest(reqId);
+      return NextResponse.json({
+        error: "CANCELLATION_PROCESS_REQUIRED",
+        message: "این پیشنهاد پذیرفته شده است؛ لغو آن باید با ثبت دلیل و تصمیم طرفین از مسیر لغو قرارداد انجام شود",
+        data: { contractId: contract?.id ?? null },
+      }, { status: 409 });
+    }
+
     if (action === "start_service" && request.status === "specialist_selected") {
       const contract = await getContractByRequest(reqId);
       if (!contract || (contract.workflowVersion !== "v2_direct" && contract.paymentMode !== "post_completion")) {

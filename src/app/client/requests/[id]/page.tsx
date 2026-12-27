@@ -26,6 +26,7 @@ import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 import { SentInvitationsPanel } from "@/components/requests/SentInvitationsPanel";
+import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
 
 interface RequestData {
   id: string;
@@ -41,6 +42,7 @@ interface RequestData {
   status: string;
   contractId?: string;
   contractCurrency?: "TOMAN" | "IRR";
+  workflowVersion?: "v1_escrow" | "v2_direct";
   offerCount: number;
   attachments?: string[];
   isUrgent: boolean;
@@ -133,9 +135,12 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         playEscrowTick();
         showToast("success", data.message || "متخصص انتخاب شد");
         setConfirmModal(false);
-        const offer = offers.find((o) => o.id === selectedOfferId);
+        // New model: acceptance registers the contract (service fee is paid
+        // directly to the specialist, never through a Karixo gateway) and
+        // lands on the same workspace showing the contract — no redirect
+        // to any payment page.
         setTimeout(() => {
-          router.push(`/client/payment?request=${id}&offer=${selectedOfferId}&amount=${offer?.price}`);
+          window.location.reload();
         }, 800);
       } else {
         showToast("error", data.message || "خطا در پذیرش پیشنهاد");
@@ -237,7 +242,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             <div className="flex items-center gap-3 mb-4">
               <ShieldCheck size={22} className="text-emerald-400" />
               <div>
-                <h2 className="text-sm font-bold text-text">پرداخت ثبت شد • هماهنگی طبق قرارداد</h2>
+                <h2 className="text-sm font-bold text-text">{request.workflowVersion === "v2_direct" ? "قرارداد ثبت شد • هماهنگی مستقیم با متخصص" : "پرداخت ثبت شد • هماهنگی طبق قرارداد"}</h2>
                 <p className="mt-0.5 text-xs text-text-muted">اطلاعات تماس فقط در صورت اجازه سیاست قرارداد نمایش داده می‌شود</p>
               </div>
             </div>
@@ -279,6 +284,8 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
         )}
 
         {request.contractId && <ContractAmountPanel contractId={request.contractId} currency={request.contractCurrency ?? "TOMAN"} participantRole="client" />}
+
+        {request.contractId && <ContractCancellationPanel contractId={request.contractId} />}
 
         <SentInvitationsPanel requestId={request.id} />
 
@@ -335,7 +342,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                         }}
                       >
                         <CheckCircle size={13} className="ml-1" />
-                        پذیرش و پرداخت امن
+                        پذیرش پیشنهاد و ثبت قرارداد
                       </Button>
                     </div>
                   </div>
@@ -345,12 +352,31 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           </div>
         )}
 
+        {/* Legacy v1_escrow only: continue the secured payment. v2_direct
+            contracts never reach waiting_payment — they start directly. */}
+        {request.workflowVersion === "v1_escrow" && request.status === "waiting_payment" && (
+          <div className="surface-card p-6 text-center">
+            <h3 className="mb-1 text-sm font-bold text-text">ادامه پرداخت طبق قرارداد</h3>
+            <p className="mb-4 text-xs text-text-muted">
+              این قرارداد با پرداخت امن کاریکسو ثبت شده است؛ پرداخت را کامل کنید تا هماهنگی با متخصص آغاز شود.
+            </p>
+            <Link href={`/client/payment?request=${request.id}`}>
+              <Button variant="success" size="sm">
+                <CheckCircle size={14} className="ml-1" />
+                ادامه پرداخت
+              </Button>
+            </Link>
+          </div>
+        )}
+
         {/* Workflow Action Buttons */}
         {request.status === "service_completed" && (
           <div className="surface-card p-6 text-center">
             <h3 className="mb-1 text-sm font-bold text-text">خدمات به پایان رسید</h3>
             <p className="mb-4 text-xs text-text-muted">
-              در صورت رضایت کامل، پایان کار را تایید نمایید تا تسویه با متخصص انجام شود.
+              {request.workflowVersion === "v2_direct"
+                ? "در صورت رضایت از نتیجه کار، پایان آن را تایید نمایید تا پروژه نهایی شود و امکان ثبت امتیاز فراهم گردد."
+                : "در صورت رضایت کامل، پایان کار را تایید نمایید تا تسویه با متخصص انجام شود."}
             </p>
             <div className="flex justify-center gap-2">
               <Button variant="success" size="sm" onClick={handleConfirmCompletion} loading={completing}>
@@ -370,11 +396,11 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
       <Modal open={confirmModal} onClose={() => setConfirmModal(false)} title="تایید پذیرش پیشنهاد" size="sm">
         <div className="space-y-4 py-2">
           <div className="text-xs text-zinc-300 leading-relaxed">
-            با پذیرش این پیشنهاد، قرارداد خدمت با کارمزد شفاف ثبت می‌شود. پرداخت طبق سیاست همان خدمت از درگاه معتبر انجام می‌گردد.
+            با پذیرش این پیشنهاد، قرارداد خدمت با مبلغ و کارمزد شفاف ثبت می‌شود. هزینه خدمت را مستقیماً به متخصص پرداخت می‌کنید و مبلغی از این بابت وارد کاریکسو نمی‌شود؛ پس از پذیرش، هماهنگی در همین فضای پروژه انجام می‌گردد.
           </div>
           <div className="flex gap-2">
             <Button className="flex-1 bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl" loading={processing} onClick={handleAcceptOffer}>
-              تایید و انتقال به درگاه
+              تایید و ثبت قرارداد
             </Button>
             <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setConfirmModal(false)}>
               انصراف

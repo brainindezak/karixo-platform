@@ -320,6 +320,32 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
     }
   };
 
+  // Per-conversation phone visibility (0138): MY choice only. The server is
+  // the source of truth — after PATCH we invalidate the conversation queries
+  // so the toggle, hints and any revealed number all come from fresh state.
+  const [phoneToggling, setPhoneToggling] = useState(false);
+  const toggleMyPhoneVisibility = async () => {
+    if (!activeConv || phoneToggling) return;
+    const next = !(activeConv.myPhoneVisible === true);
+    setPhoneToggling(true);
+    playClickTick();
+    try {
+      const res = await fetch("/api/chat/conversations", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ conversationId: activeConv.id, visible: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خطا در تغییر تنظیم نمایش شماره");
+      showToast("success", next ? "شماره شما برای طرف مقابل نمایش داده می‌شود" : "نمایش شماره شما برای طرف مقابل خاموش شد");
+      await queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) });
+    } catch (e) {
+      showToast("error", e instanceof Error ? e.message : "خطا در ارتباط با سرور");
+    } finally {
+      setPhoneToggling(false);
+    }
+  };
+
   const filteredConvs = conversations;
 
   const formatTime = (iso: string) => {
@@ -704,6 +730,21 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                 </Button>
               </div>
             </>
+          ) : activeConv?.contactUnlocked ? (
+            <>
+              <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-warning/20 bg-warning/10 text-warning">
+                <ShieldCheck size={24} />
+              </div>
+              <div>
+                <div className="text-base font-bold text-text">طرف مقابل شماره خود را نمایش نمی‌دهد</div>
+                <p className="mt-2 text-xs leading-relaxed text-text-muted">
+                  نمایش شماره تلفن انتخاب شخصی هر کاربر است و طرف مقابل آن را فعال نکرده است. هماهنگی را از داخل همین گفتگو انجام دهید.
+                </p>
+              </div>
+              <Button variant="outline" className="w-full" onClick={() => setCallOpen(false)}>
+                متوجه شدم
+              </Button>
+            </>
           ) : (
             <>
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-warning/20 bg-warning/10 text-warning">
@@ -719,6 +760,27 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                 متوجه شدم
               </Button>
             </>
+          )}
+          {activeConv && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-muted px-4 py-3">
+              <div className="text-right">
+                <div className="text-xs font-bold text-text">نمایش شماره من</div>
+                <div className="mt-0.5 text-[11px] text-text-muted">
+                  {activeConv.myPhoneVisible ? "شماره شما برای طرف مقابل نمایش داده می‌شود" : "شماره شما برای طرف مقابل پنهان است"}
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={activeConv.myPhoneVisible === true}
+                aria-label="نمایش شماره من برای طرف مقابل"
+                disabled={phoneToggling}
+                onClick={() => void toggleMyPhoneVisibility()}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${activeConv.myPhoneVisible ? "bg-success" : "bg-zinc-600"}`}
+              >
+                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${activeConv.myPhoneVisible ? "right-0.5" : "right-[22px]"}`} />
+              </button>
+            </div>
           )}
         </div>
       </Modal>

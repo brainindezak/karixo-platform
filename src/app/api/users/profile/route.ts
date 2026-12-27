@@ -26,7 +26,7 @@ const MAX_EMAIL = 255;
 const MAX_ADDRESS = 500;
 const MAX_AVATAR = 500;
 const profileFields = { address: clientProfiles.address, provinceId: clientProfiles.provinceId, cityId: clientProfiles.cityId };
-const editableFields = ["firstName", "lastName", "email", "avatarUrl", "address", "provinceId", "cityId"] as const;
+const editableFields = ["firstName", "lastName", "email", "avatarUrl", "address", "provinceId", "cityId", "showPhoneInChat"] as const;
 
 function isSafeAvatarUrl(url: string): boolean {
   return (
@@ -49,7 +49,7 @@ export async function GET(req: NextRequest) {
   const snapshot = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
     const [user] = await tx.select({
       id: users.id, phone: users.phone, firstName: users.firstName, lastName: users.lastName,
-      email: users.email, avatarUrl: users.avatarUrl,
+      email: users.email, avatarUrl: users.avatarUrl, showPhoneInChat: users.showPhoneInChat,
     }).from(users).where(eq(users.id, auth.callerUser.user.id)).limit(1);
     const [profile] = await tx.select(profileFields).from(clientProfiles)
       .where(eq(clientProfiles.userId, auth.callerUser.user.id)).limit(1);
@@ -95,6 +95,7 @@ export async function GET(req: NextRequest) {
       phone: user.phone,
       email: user.email ?? null,
       avatarUrl: user.avatarUrl ?? null,
+      showPhoneInChat: user.showPhoneInChat === true,
       address: profile?.address ?? null,
       provinceId: profile?.provinceId ?? null,
       cityId: profile?.cityId ?? null,
@@ -135,6 +136,15 @@ export async function PATCH(req: NextRequest) {
     const lastName = String(input.lastName).trim().slice(0, MAX_NAME);
     if (!lastName) return validationError("نام خانوادگی نمی‌تواند خالی باشد");
     patch.lastName = lastName;
+  }
+  if (input.showPhoneInChat !== undefined) {
+    // Chat phone visibility default (0138): strict boolean only, OFF unless
+    // the owner explicitly turns it on. Per-conversation overrides in chat
+    // still win over this global default.
+    if (typeof input.showPhoneInChat !== "boolean") {
+      return validationError("وضعیت نمایش شماره در چت باید روشن یا خاموش باشد");
+    }
+    patch.showPhoneInChat = input.showPhoneInChat;
   }
   if (input.email !== undefined) {
     const email = String(input.email ?? "").trim().slice(0, MAX_EMAIL);
@@ -247,7 +257,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       const [freshUser] = await tx.select({
-        id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, avatarUrl: users.avatarUrl,
+        id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email, avatarUrl: users.avatarUrl, showPhoneInChat: users.showPhoneInChat,
       }).from(users).where(eq(users.id, userId)).limit(1);
       const [freshProfile] = await tx.select(profileFields).from(clientProfiles).where(eq(clientProfiles.userId, userId)).limit(1);
       return { kind: "ok" as const, freshUser, freshProfile };
@@ -283,6 +293,7 @@ export async function PATCH(req: NextRequest) {
         lastName: updated.freshUser?.lastName ?? null,
         email: updated.freshUser?.email ?? null,
         avatarUrl: updated.freshUser?.avatarUrl ?? null,
+        showPhoneInChat: updated.freshUser?.showPhoneInChat === true,
         address: updated.freshProfile?.address ?? null,
         provinceId: updated.freshProfile?.provinceId ?? null,
         cityId: updated.freshProfile?.cityId ?? null,

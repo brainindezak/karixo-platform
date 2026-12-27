@@ -25,8 +25,11 @@ import {
   reviews,
   specialistServices,
   specialistServiceQualifications,
+  serviceRiskOverrides,
   services,
 } from "@/db/schema";
+import { SERVICE_RISK_PROFILES } from "@/db/service-risk";
+import { serviceIdFromSlug } from "@/db/service-ids";
 import { activeServiceCategoryChain } from "@/db/catalog";
 import { identityApprovedFilter } from "@/db/identity-status";
 import { isIdentityApproved } from "@/core/trust/qualification";
@@ -87,15 +90,44 @@ export const DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS: SQL[] = [
   sql`${specialistProfiles.id} !~ '^spc_.*_dev$'`,
 ];
 
-/** At least one active claim with an approved, current qualification and an active full category chain. */
+/**
+ * Statically license-required service ids from the canonical taxonomy
+ * (slug → deterministic service id). Admin overrides are applied in SQL via
+ * service_risk_overrides, which always win over this static set — the same
+ * precedence the qualification evaluator uses.
+ */
+export const STATIC_LICENSE_REQUIRED_SERVICE_IDS: string[] = SERVICE_RISK_PROFILES
+  .filter((p) => p.requiresLicense)
+  .map((p) => serviceIdFromSlug(p.slug));
+
+/**
+ * License-aware publishability for a claimed-service subquery row (aliases
+ * ss/svc and LEFT JOINed q). Mirrors getServiceEligibility exactly: only a
+ * LEGAL license requirement gates public visibility. A service that needs
+ * no license is publishable on identity approval alone — optional trust
+ * evidence (documents, badges, Trust Center items) never hides a specialist.
+ * Expects the subquery to LEFT JOIN specialist_service_qualifications as q.
+ */
+export const LICENSE_FREE_OR_QUALIFIED_CONDITION = sql`(
+  (
+    svc.id not in (${STATIC_LICENSE_REQUIRED_SERVICE_IDS.length > 0
+      ? sql.join(STATIC_LICENSE_REQUIRED_SERVICE_IDS.map((id) => sql`${id}`), sql`, `)
+      : sql`''`})
+    and not exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = svc.id and oro.requires_license = true)
+  )
+  or exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = svc.id and oro.requires_license = false)
+  or (q.status = 'approved' and (q.expires_at is null or q.expires_at > now()))
+)`;
+
+/** At least one active claim for a legally publishable service (license-free, or approved+current qualification) with an active full category chain. */
 export const PUBLIC_QUALIFIED_SERVICE_CONDITION = sql`exists (
   select 1 from ${specialistServices} ss
   inner join ${services} svc on svc.id = ss.service_id
-  inner join ${specialistServiceQualifications} q
+  left join ${specialistServiceQualifications} q
     on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
   where ss.specialist_id = ${specialistProfiles.id}
     and ss.is_active = true and svc.is_active = true
-    and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+    and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
     and ${activeServiceCategoryChain(sql`svc.category_id`)}
 )`;
 
@@ -120,11 +152,11 @@ const SEARCH_SELECT = {
     select distinct svc.name
       from ${specialistServices} ss
       inner join ${services} svc on svc.id = ss.service_id
-      inner join ${specialistServiceQualifications} q
+      left join ${specialistServiceQualifications} q
         on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
      where ss.specialist_id = ${specialistProfiles.id}
        and ss.is_active = true and svc.is_active = true
-       and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+       and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
        and ${activeServiceCategoryChain(sql`svc.category_id`)}
      order by svc.name
   ), ARRAY[]::text[])`,
@@ -211,11 +243,11 @@ export async function searchSpecialistsDb(opts: {
     conditions.push(sql`exists (
       select 1 from ${specialistServices} ss
       inner join ${services} svc on svc.id = ss.service_id
-      inner join ${specialistServiceQualifications} q
+      left join ${specialistServiceQualifications} q
         on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
      where ss.specialist_id = ${specialistProfiles.id}
        and ss.is_active = true and svc.is_active = true
-       and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+       and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
        and ${activeServiceCategoryChain(sql`svc.category_id`)}
        and (svc.name ilike ${pattern} or svc.slug ilike ${pattern} or svc.attributes::text ilike ${pattern})
     )`);

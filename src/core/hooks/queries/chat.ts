@@ -26,6 +26,10 @@ export interface Conversation {
   counterpartProfileId: string | null;
   contactUnlocked: boolean;
   counterpartPhone: string | null;
+  /** My own phone-visibility choice in this conversation (0138). */
+  myPhoneVisible?: boolean;
+  /** The counterpart's phone-visibility choice in this conversation (0138). */
+  counterpartPhoneVisible?: boolean;
   isBlocked: boolean;
   archived: boolean;
   closed: boolean;

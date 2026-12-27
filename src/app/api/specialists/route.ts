@@ -11,13 +11,16 @@ import {
   serviceBookingConfigs,
   categories,
   specialistServiceQualifications,
+  serviceRiskOverrides,
   marketplaceSpecialistAccounts,
 } from "@/db/schema";
 
 import { identityApprovedFilter } from "@/db/identity-status";
 import {
   DEVELOPMENT_ONLY_SPECIALIST_CONDITIONS,
+  LICENSE_FREE_OR_QUALIFIED_CONDITION,
   PUBLIC_QUALIFIED_SERVICE_CONDITION,
+  STATIC_LICENSE_REQUIRED_SERVICE_IDS,
 } from "@/services/search/specialistSearch";
 import { activeServiceCategoryChain } from "@/db/catalog";
 import { isIdentityApproved } from "@/core/trust/qualification";
@@ -160,20 +163,22 @@ export async function GET(req: NextRequest) {
     conditions.push(sql`exists (
       select 1 from ${specialistServices} ss
       inner join ${services} svc on ss.service_id = svc.id
-      inner join ${specialistServiceQualifications} q
+      left join ${specialistServiceQualifications} q
         on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
       where ss.specialist_id = ${specialistProfiles.id}
         and ss.is_active = true and svc.is_active = true
-        and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+        and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
         and (${activeServiceChain(sql`svc.category_id`)} )
         and (svc.name ilike ${like} or svc.slug ilike ${like} or svc.attributes::text ilike ${like})
     )`);
   }
 
   // Category / specialty / subcategory via EXISTS subqueries — real DB
-  // filtering. Every service-scoped filter also requires an APPROVED
-  // qualification for the matched service: identity verification alone must
-  // not surface a specialist under a service they are not qualified for.
+  // filtering. Every service-scoped filter requires the matched service to
+  // be legally publishable for this specialist: license-free services need
+  // identity approval only (getServiceEligibility parity); license-required
+  // services additionally need an approved, unexpired qualification.
+  // Optional trust evidence never gates a match.
   const qualifiedForService = sql`exists (
     select 1 from ${specialistServiceQualifications} q
     where q.specialist_id = ${specialistProfiles.id}
@@ -181,6 +186,16 @@ export async function GET(req: NextRequest) {
       and q.status = 'approved'
       and (q.expires_at is null or q.expires_at > now())
   )`;
+  const licenseFreeForService = sql`(
+    (
+      ${services.id} not in (${STATIC_LICENSE_REQUIRED_SERVICE_IDS.length > 0
+        ? sql.join(STATIC_LICENSE_REQUIRED_SERVICE_IDS.map((id) => sql`${id}`), sql`, `)
+        : sql`''`})
+      and not exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = ${services.id} and oro.requires_license = true)
+    )
+    or exists (select 1 from ${serviceRiskOverrides} oro where oro.service_id = ${services.id} and oro.requires_license = false)
+  )`;
+  const publishableForService = sql`(${licenseFreeForService} or ${qualifiedForService})`;
 
   if (category && !subcategory && !specialty) {
     // Category filter: specialist has at least one service anywhere inside
@@ -194,7 +209,7 @@ export async function GET(req: NextRequest) {
         and ${specialistServices.isActive} = true
         and ${services.isActive} = true
         and ${inCategorySubtree(services.categoryId, category)}
-        and ${qualifiedForService}
+        and ${publishableForService}
       )`
     );
   }
@@ -209,7 +224,7 @@ export async function GET(req: NextRequest) {
         and ${services.isActive} = true
         and ${services.slug} = ${specialty}
         and ${activeServiceChain(services.categoryId)}
-        and ${qualifiedForService}
+        and ${publishableForService}
       )`
     );
   }
@@ -241,7 +256,7 @@ export async function GET(req: NextRequest) {
         and ${specialistServices.isActive} = true
         and ${services.isActive} = true
         and ${inCategorySubtree(services.categoryId, subcategory)}
-        and ${qualifiedForService}
+        and ${publishableForService}
       )`
     );
   }
@@ -282,11 +297,11 @@ export async function GET(req: NextRequest) {
         skills: sql<string[]>`coalesce(array(
           select distinct svc.name from ${specialistServices} ss
           inner join ${services} svc on svc.id = ss.service_id
-          inner join ${specialistServiceQualifications} q
+          left join ${specialistServiceQualifications} q
             on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
           where ss.specialist_id = ${specialistProfiles.id}
             and ss.is_active = true and svc.is_active = true
-            and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+            and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
             and ${activeServiceCategoryChain(sql`svc.category_id`)}
           order by svc.name
         ), ARRAY[]::text[])`,

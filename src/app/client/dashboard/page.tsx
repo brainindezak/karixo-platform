@@ -55,7 +55,7 @@ export default function ClientDashboard() {
 
   const openRequests = requests.filter((r) => isCustomerRequestOpen(r.status));
   const attentionItems = openRequests
-    .map((r) => ({ request: r, next: getCustomerRequestNextAction(r.status, r.id) }))
+    .map((r) => ({ request: r, next: getCustomerRequestNextAction(r.status, r.id, r.workflowVersion) }))
     .filter((item) => item.next?.attention)
     .slice(0, 3);
   const firstName = session.user?.firstName || "کارفرما";
@@ -202,7 +202,7 @@ export default function ClientDashboard() {
           ) : (
             <div className="space-y-3">
               {openRequests.slice(0, 5).map((req) => {
-                const next = getCustomerRequestNextAction(req.status, req.id);
+                const next = getCustomerRequestNextAction(req.status, req.id, req.workflowVersion);
                 return (
                   <RequestCard
                     key={req.id}

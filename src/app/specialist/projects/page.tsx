@@ -30,12 +30,14 @@ import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
+import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
 
 interface Project {
   id: string;
   requestId: string;
   contractId?: string;
   contractCurrency?: "TOMAN" | "IRR";
+  workflowVersion?: "v1_escrow" | "v2_direct";
   price: number;
   estimatedDays: number | null;
   description: string | null;
@@ -66,15 +68,26 @@ const PROJECT_STEP_ORDER: Record<string, number> = {
 
 function ProjectTimeline({ project }: { project: Project }) {
   const order = PROJECT_STEP_ORDER[project.requestStatus ?? ""] ?? 0;
-  const steps = [
-    { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
-    { label: "پذیرش پیشنهاد", done: true, time: project.updatedAt },
-    { label: "پرداخت ثبت‌شده", done: Boolean(project.paymentPaidAt), time: project.paymentPaidAt },
-    { label: "شروع خدمت", done: order >= 4, time: null },
-    { label: "تکمیل خدمت", done: order >= 5, time: null },
-    { label: "تایید مشتری", done: order >= 6, time: null },
-    { label: "تسویه نهایی", done: project.requestStatus === "settled", time: null },
-  ];
+  const isV2 = project.workflowVersion === "v2_direct";
+  // v2_direct: no Karixo payment step — the fee is settled directly with the
+  // customer and the customer only confirms satisfaction at the end.
+  const steps = isV2
+    ? [
+        { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
+        { label: "پذیرش پیشنهاد و ثبت قرارداد", done: true, time: project.updatedAt },
+        { label: "شروع خدمت", done: order >= 4, time: null },
+        { label: "اعلام پایان خدمت", done: order >= 5, time: null },
+        { label: "تایید نهایی مشتری", done: order >= 6, time: null },
+      ]
+    : [
+        { label: "ثبت درخواست", done: true, time: project.requestCreatedAt },
+        { label: "پذیرش پیشنهاد", done: true, time: project.updatedAt },
+        { label: "پرداخت ثبت‌شده", done: Boolean(project.paymentPaidAt), time: project.paymentPaidAt },
+        { label: "شروع خدمت", done: order >= 4, time: null },
+        { label: "تکمیل خدمت", done: order >= 5, time: null },
+        { label: "تایید مشتری", done: order >= 6, time: null },
+        { label: "تسویه نهایی", done: project.requestStatus === "settled", time: null },
+      ];
   return (
     <div className="space-y-2">
       {steps.map((step, i) => (
@@ -113,6 +126,15 @@ const PROJECT_STATUS_LABELS: Record<string, { label: string; variant: "default" 
   settled: { label: "تسویه شد", variant: "success" },
   disputed: { label: "اختلاف ثبت شد", variant: "danger" },
   cancelled: { label: "لغو شد", variant: "danger" },
+};
+
+/** v2_direct wording: no gateway payment and no Karixo escrow settlement. */
+const PROJECT_STATUS_LABELS_V2: Partial<typeof PROJECT_STATUS_LABELS> = {
+  specialist_selected: { label: "قرارداد ثبت شد — در انتظار شروع خدمت", variant: "warning" },
+  waiting_payment: { label: "در انتظار شروع خدمت", variant: "warning" },
+  service_completed: { label: "پایان خدمت اعلام شد — در انتظار تایید مشتری", variant: "warning" },
+  customer_confirmed: { label: "پروژه نهایی شد", variant: "success" },
+  settled: { label: "پروژه نهایی شد", variant: "success" },
 };
 
 export default function SpecialistProjectsPage() {
@@ -170,14 +192,24 @@ export default function SpecialistProjectsPage() {
       ? projects.filter((p) => p.requestStatus && finishedStatuses.includes(p.requestStatus))
       : projects.filter((p) => !p.requestStatus || !finishedStatuses.includes(p.requestStatus));
 
+  const isV2 = (p: Project) => p.workflowVersion === "v2_direct";
+
+  // v2_direct starts right after acceptance (fee is paid directly, no
+  // gateway gate); v1_escrow still waits for the confirmed payment.
   const canStart = (p: Project) =>
-    ["payment_confirmed", "contact_unlocked"].includes(p.requestStatus ?? "");
+    isV2(p)
+      ? ["specialist_selected", "payment_confirmed", "contact_unlocked"].includes(p.requestStatus ?? "")
+      : ["payment_confirmed", "contact_unlocked"].includes(p.requestStatus ?? "");
 
   const canComplete = (p: Project) =>
     ["service_started", "contact_unlocked"].includes(p.requestStatus ?? "");
 
+  // Escrow release exists only for legacy v1_escrow contracts. In v2 the
+  // specialist is paid directly by the customer; after the completion
+  // declaration they are directed only to commission payment (handled in
+  // completeService / ContractAmountPanel).
   const canRequestRelease = (p: Project) =>
-    ["service_completed", "customer_confirmed"].includes(p.requestStatus ?? "");
+    !isV2(p) && ["service_completed", "customer_confirmed"].includes(p.requestStatus ?? "");
 
   const completeService = async () => {
     if (!completeTarget) return;
@@ -303,7 +335,7 @@ export default function SpecialistProjectsPage() {
           {[
             { label: "کل پروژه‌ها", value: stats.total.toLocaleString("fa-IR"), color: "text-blue-400" },
             { label: "پروژه‌های فعال", value: stats.active.toLocaleString("fa-IR"), color: "text-cyan-400" },
-            { label: "در انتظار پرداخت", value: stats.awaitingPayment.toLocaleString("fa-IR"), color: "text-amber-400" },
+            { label: "پیش از شروع خدمت", value: stats.awaitingPayment.toLocaleString("fa-IR"), color: "text-amber-400" },
             { label: "در حال اجرا", value: stats.inProgress.toLocaleString("fa-IR"), color: "text-emerald-400" },
           ].map((s) => (
             <div key={s.label} className="surface-card p-4">
@@ -317,7 +349,7 @@ export default function SpecialistProjectsPage() {
         <div className="flex gap-2">
           {[
             { id: "active", label: "پروژه‌های فعال" },
-            { id: "finished", label: "تکمیل و تسویه شده" },
+            { id: "finished", label: "پروژه‌های پایان‌یافته" },
             { id: "all", label: "همه پروژه‌ها" },
           ].map((tab) => (
             <button
@@ -357,10 +389,12 @@ export default function SpecialistProjectsPage() {
         ) : (
           <div className="space-y-4">
             {filtered.map((project) => {
-              const status = PROJECT_STATUS_LABELS[project.requestStatus ?? ""] || {
-                label: project.requestStatus ?? "—",
-                variant: "default" as const,
-              };
+              const status = (isV2(project) ? PROJECT_STATUS_LABELS_V2[project.requestStatus ?? ""] : undefined)
+                || PROJECT_STATUS_LABELS[project.requestStatus ?? ""]
+                || {
+                  label: project.requestStatus ?? "—",
+                  variant: "default" as const,
+                };
               return (
                 <div key={project.id} className="surface-card p-5">
                   <div className="flex items-start justify-between gap-4">
@@ -401,7 +435,7 @@ export default function SpecialistProjectsPage() {
                       <h4 className="font-bold text-text">خط زمانی وضعیت پروژه</h4>
                       <span className="flex items-center gap-1 font-bold text-success">
                         <ShieldCheck size={13} />
-                        پرداخت محافظت‌شده
+                        {isV2(project) ? "پرداخت مستقیم با مشتری" : "پرداخت محافظت‌شده"}
                       </span>
                     </div>
                     <ProjectTimeline project={project} />
@@ -409,7 +443,7 @@ export default function SpecialistProjectsPage() {
 
                   {canStart(project) && (
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-                      <span className="text-xs text-text-secondary">پرداخت انجام شده است. شروع خدمت را اعلام کنید:</span>
+                      <span className="text-xs text-text-secondary">{isV2(project) ? "قرارداد ثبت شده است. شروع خدمت را اعلام کنید:" : "پرداخت انجام شده است. شروع خدمت را اعلام کنید:"}</span>
                       <Button size="sm" onClick={() => startService(project)}>
                         <Clock size={13} className="ml-1" />
                         ثبت شروع خدمت
@@ -437,6 +471,7 @@ export default function SpecialistProjectsPage() {
                     </div>
                   )}
                   {project.contractId && <div className="mt-4"><ContractAmountPanel contractId={project.contractId} currency={project.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
+                  {project.contractId && <div className="mt-4"><ContractCancellationPanel contractId={project.contractId} /></div>}
                 </div>
               );
             })}

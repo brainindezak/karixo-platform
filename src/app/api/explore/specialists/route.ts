@@ -9,7 +9,7 @@ import {
   specialistServiceQualifications,
   services,
 } from "@/db/schema";
-import { PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import { LICENSE_FREE_OR_QUALIFIED_CONDITION, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { activeServiceCategoryChain } from "@/db/catalog";
 import { buildPersianLikePattern } from "@/core/utils/persianSearch";
 import { parseBoundedInt, parsePage } from "../../_lib/pagination";
@@ -45,11 +45,11 @@ export async function GET(req: NextRequest) {
     conditions.push(sql`exists (
       select 1 from ${specialistServices} ss
       inner join ${services} svc on svc.id = ss.service_id
-      inner join ${specialistServiceQualifications} q
+      left join ${specialistServiceQualifications} q
         on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
       where ss.specialist_id = ${specialistProfiles.id}
         and ss.is_active = true and svc.is_active = true
-        and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+        and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
         and ${activeServiceCategoryChain(sql`svc.category_id`)}
         and (svc.name ilike ${pattern} or svc.slug ilike ${pattern} or svc.attributes::text ilike ${pattern})
     )`);
@@ -82,11 +82,11 @@ export async function GET(req: NextRequest) {
       skills: sql<string[]>`coalesce(array(
         select distinct svc.name from ${specialistServices} ss
         inner join ${services} svc on svc.id = ss.service_id
-        inner join ${specialistServiceQualifications} q
+        left join ${specialistServiceQualifications} q
           on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
         where ss.specialist_id = ${specialistProfiles.id}
           and ss.is_active = true and svc.is_active = true
-          and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+          and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
           and ${activeServiceCategoryChain(sql`svc.category_id`)}
         order by svc.name
       ), ARRAY[]::text[])`,
