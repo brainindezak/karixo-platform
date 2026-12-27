@@ -86,6 +86,9 @@ const postBaselineAppTables = [
   // here); commission_invoices gains only the column-scoped UPDATE below.
   { name: "specialist_invitations", privileges: "SELECT, INSERT, UPDATE" },
   { name: "commission_payment_attempts", privileges: "SELECT, INSERT, UPDATE" },
+  // 0138 contract cancellations: participant-scoped staged cancellation
+  // workflow table (SELECT, INSERT, UPDATE — mirrored from the migration).
+  { name: "contract_cancellations", privileges: "SELECT, INSERT, UPDATE" },
 ];
 const postBaselineNames = new Set(postBaselineAppTables.map((t) => t.name));
 const postBaselineColumnGrants = [

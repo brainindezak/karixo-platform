@@ -309,7 +309,7 @@ async function main() {
     price: "100000",
   });
   const { token: specDelToken } = await createSession({ userId: specUserId });
-  const specDelete = await deleteAccount(fakeReq({}, {}, specDelToken, "/api/users/profile/delete"));
+  const specDelete = await deleteAccount(fakeReq({ confirmation: "حذف حساب" }, {}, specDelToken, "/api/users/profile/delete"));
   check(
     "specialist with an active booking cannot delete their account",
     specDelete.status === 409,

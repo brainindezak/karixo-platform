@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, Suspense } from "react";
+import { useState, useRef, useEffect, useMemo, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Save, Paperclip, Trash2 } from "lucide-react";
@@ -31,7 +31,7 @@ function CreateRequestForm() {
   const [loading, setLoading] = useState(false);
   const [attachments, setAttachments] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
-  const [errors, setErrors] = useState<{ title?: string; description?: string }>({});
+  const [errors, setErrors] = useState<{ title?: string; description?: string; service?: string }>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const uploadAttachment = async (file: File) => {
@@ -136,42 +136,47 @@ function CreateRequestForm() {
     };
   }, [deepLinkedService]);
 
-  const categoryOptions = (catalog ?? []).map((c) => ({
-    id: c.id,
-    label: c.name,
-    icon: c.icon ?? "🗂️",
-  }));
+  // ONE searchable service menu (like the specialist «نحوه ارائه خدمت»
+  // selector): every active service from the DB catalog in a single list.
+  // The option id is the service slug; selecting it binds the real service
+  // (the server resolves slug → services.id and validates ancestors), and
+  // the category/subcategory ids are derived from the catalog path so the
+  // existing POST contract is unchanged.
+  const serviceOptions = useMemo(
+    () =>
+      (catalog ?? []).flatMap((cat) =>
+        cat.subcategories.flatMap((sub) =>
+          sub.specialties.map((sp) => ({
+            id: sp.slug,
+            label: sp.name,
+            sublabel: `${cat.name} › ${sub.name}`,
+          }))
+        )
+      ),
+    [catalog]
+  );
 
-  const selectedCategory = (catalog ?? []).find((c) => c.id === form.categoryId) ?? null;
-  const subcategoryOptions = (selectedCategory?.subcategories ?? []).map((sub) => ({
-    id: sub.id,
-    label: sub.name,
-  }));
-
-  const selectedSubcategory = selectedCategory?.subcategories.find((s) => s.id === form.subcategoryId);
-
-  const specialtyOptions = ((): Array<{ id: string; label: string; sublabel?: string }> => {
-    if (!selectedCategory) return [];
-    if (!selectedSubcategory) {
-      return selectedCategory.subcategories.flatMap((sub) =>
-        sub.specialties.map((sp) => ({ id: sp.slug, label: sp.name, sublabel: sub.name }))
-      );
+  const servicePathBySlug = useMemo(() => {
+    const map = new Map<string, { categoryId: string; subcategoryId: string }>();
+    for (const cat of catalog ?? []) {
+      for (const sub of cat.subcategories) {
+        for (const sp of sub.specialties) {
+          if (!map.has(sp.slug)) map.set(sp.slug, { categoryId: cat.id, subcategoryId: sub.id });
+        }
+      }
     }
-    return selectedSubcategory.specialties.map((sp) => ({
-      id: sp.slug,
-      label: sp.name,
-      sublabel: selectedSubcategory.name,
-    }));
-  })();
+    return map;
+  }, [catalog]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const nextErrors: typeof errors = {};
+    if (!form.specialtyId) nextErrors.service = "خدمت مورد نیاز را انتخاب کنید";
     if (!form.title.trim()) nextErrors.title = "عنوان درخواست الزامی است";
     if (!form.description.trim()) nextErrors.description = "توضیحات درخواست الزامی است";
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) {
-      showToast("error", nextErrors.title || nextErrors.description || "فرم را کامل کنید");
+      showToast("error", nextErrors.service || nextErrors.title || nextErrors.description || "فرم را کامل کنید");
       return;
     }
     setLoading(true);
@@ -228,7 +233,7 @@ function CreateRequestForm() {
         />
 
         <Alert tone="info" title="پرداخت و قرارداد شفاف">
-          روش پرداخت بر اساس نوع خدمت تعیین می‌شود. مبلغ، کارمزد و تسویه در کاریکسو ثبت و قابل پیگیری است.
+          هزینه خدمت مستقیماً به متخصص پرداخت می‌شود و مبلغی از این بابت وارد کاریکسو نمی‌گردد. مبلغ توافق‌شده و کارمزد شفاف در قرارداد ثبت و قابل پیگیری است.
         </Alert>
 
         <div className="hidden gap-2 sm:grid sm:grid-cols-4">
@@ -243,47 +248,30 @@ function CreateRequestForm() {
         </div>
 
         <section className="surface-card space-y-4 p-5 sm:p-6">
-          <h2 className="text-sm font-bold text-text-secondary">۱. دسته‌بندی و حوزه خدمت</h2>
+          <h2 className="text-sm font-bold text-text-secondary">۱. خدمت مورد نیاز</h2>
           <SearchPicker
-            options={categoryOptions}
-            value={form.categoryId}
-            onChange={(opt) =>
+            options={serviceOptions}
+            value={form.specialtyId || null}
+            onChange={(opt) => {
+              const path = opt ? servicePathBySlug.get(opt.id) : undefined;
               setForm({
                 ...form,
-                categoryId: opt?.id || "",
-                subcategoryId: "",
-                specialtyId: "",
-              })
-            }
-            placeholder={catalog === null ? "در حال بارگذاری فهرست رسمی..." : "انتخاب دسته‌بندی اصلی..."}
-            searchPlaceholder="جستجوی دسته‌بندی..."
-            emptyMessage="دسته‌بندی یافت نشد"
-            label="نوع خدمات"
+                categoryId: path?.categoryId || "",
+                subcategoryId: path?.subcategoryId || "",
+                specialtyId: opt?.id || "",
+              });
+              setErrors((prev) => ({ ...prev, service: undefined }));
+            }}
+            placeholder={catalog === null ? "در حال بارگذاری فهرست رسمی خدمات..." : "جستجو و انتخاب خدمت..."}
+            searchPlaceholder="نام خدمت، دسته یا زیرشاخه را جستجو کنید..."
+            emptyMessage="خدمتی یافت نشد؛ عبارت دیگری را امتحان کنید"
+            label="خدمت مورد نیاز"
+            error={errors.service}
             required
           />
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <SearchPicker
-              options={subcategoryOptions}
-              value={form.subcategoryId}
-              onChange={(opt) => setForm({ ...form, subcategoryId: opt?.id || "", specialtyId: "" })}
-              label="زیرشاخه تخصصی"
-              placeholder={form.categoryId ? "انتخاب زیرشاخه" : "ابتدا دسته‌بندی"}
-              searchPlaceholder="جستجوی زیرشاخه..."
-              emptyMessage="زیرشاخه‌ای یافت نشد"
-              disabled={!form.categoryId}
-            />
-            <SearchPicker
-              options={specialtyOptions}
-              value={form.specialtyId}
-              onChange={(opt) => setForm({ ...form, specialtyId: opt?.id || "" })}
-              label="تخصص مورد نظر"
-              placeholder={form.categoryId ? "انتخاب تخصص" : "ابتدا دسته‌بندی"}
-              searchPlaceholder="جستجوی تخصص..."
-              emptyMessage="تخصصی یافت نشد"
-              disabled={!form.categoryId}
-            />
-          </div>
+          <p className="text-[11px] leading-relaxed text-text-faint">
+            همه خدمات فعال کاریکسو در یک فهرست قابل جستجو هستند؛ کافی است نام خدمت را بنویسید و انتخاب کنید.
+          </p>
         </section>
 
         <section className="surface-card space-y-4 p-5 sm:p-6">

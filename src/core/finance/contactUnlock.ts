@@ -28,14 +28,23 @@ export function isContactUnlocked(input: {
   contactUnlockRule?: ContactUnlockRule;
   paymentSucceeded?: boolean;
   policy?: PaymentPolicy;
+  /**
+   * v2_direct contracts snapshot the legacy stored policy (on_payment), but
+   * in the direct model acceptance itself unlocks contact — there is no
+   * Karixo payment to wait for. Mirrors the request-transition
+   * unlock_contact gate, which already special-cases v2_direct.
+   */
+  workflowVersion?: string | null;
 }): boolean {
   const status = input.requestStatus ?? "";
   if (!status || status === "cancelled") return false;
 
   const rule =
-    input.contactUnlockRule ??
-    input.policy?.contactUnlockRule ??
-    DEFAULT_PAYMENT_POLICY.contactUnlockRule;
+    input.workflowVersion === "v2_direct"
+      ? "on_contract"
+      : (input.contactUnlockRule ??
+        input.policy?.contactUnlockRule ??
+        DEFAULT_PAYMENT_POLICY.contactUnlockRule);
 
   switch (rule) {
     case "never":

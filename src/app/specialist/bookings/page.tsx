@@ -13,6 +13,7 @@ import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { showToast } from "@/components/ui/Toast";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
+import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
 import { Modal } from "@/components/ui/Modal";
 
 interface Booking {
@@ -25,6 +26,7 @@ interface Booking {
   price: string;
   contractId: string | null;
   contractCurrency: "TOMAN" | "IRR" | null;
+  contractWorkflowVersion?: "v1_escrow" | "v2_direct" | null;
   clientNotes?: string;
   createdAt: string;
 }
@@ -32,9 +34,25 @@ interface Booking {
 const statusMap: Record<string, { label: string; variant: "default" | "success" | "warning" | "danger" | "info" }> = {
   pending: { label: "در انتظار بررسی شما", variant: "warning" },
   confirmed: { label: "تایید شده توسط شما", variant: "info" },
+  payment_pending: { label: "در انتظار پرداخت مشتری", variant: "warning" },
   paid: { label: "پرداخت ثبت‌شده", variant: "success" },
   in_progress: { label: "در حال اجرا", variant: "info" },
+  waiting_confirmation: { label: "پایان خدمت اعلام شد — در انتظار تایید مشتری", variant: "warning" },
   completed: { label: "تکمیل و تسویه شده", variant: "success" },
+  customer_confirmed: { label: "تایید نهایی مشتری", variant: "success" },
+  waiting_settlement: { label: "در انتظار تسویه مالی", variant: "success" },
+  settled: { label: "تسویه شد", variant: "success" },
+  cancelled: { label: "لغو شد", variant: "danger" },
+  rejected: { label: "رد شد", variant: "danger" },
+  expired: { label: "منقضی شد", variant: "default" },
+  disputed: { label: "اختلاف ثبت شد", variant: "danger" },
+};
+
+/** v2_direct wording: no deposit/escrow settlement through Karixo. */
+const statusMapV2: Partial<typeof statusMap> = {
+  completed: { label: "پایان خدمت اعلام شد", variant: "success" },
+  customer_confirmed: { label: "پروژه نهایی شد", variant: "success" },
+  settled: { label: "پروژه نهایی شد", variant: "success" },
 };
 
 export default function SpecialistBookingsPage() {
@@ -182,7 +200,12 @@ export default function SpecialistBookingsPage() {
         ) : (
           <div className="space-y-3">
             {bookings.map((b) => {
-              const meta = statusMap[b.status] || { label: b.status, variant: "default" as const };
+              const isV2 = b.contractWorkflowVersion === "v2_direct";
+              const meta = (isV2 ? statusMapV2[b.status] : undefined) || statusMap[b.status] || { label: b.status, variant: "default" as const };
+              // Post-acceptance v2 bookings cancel only through the mutual
+              // cancellation panel below; the direct button remains for
+              // pre-approval reservations and legacy v1 bookings.
+              const directCancelOk = b.status === "pending" || (b.status === "confirmed" && !isV2);
               return (
                 <div key={b.id} className="surface-card surface-card-hover p-5">
                   <div className="flex items-start justify-between gap-4">
@@ -207,10 +230,11 @@ export default function SpecialistBookingsPage() {
                     {b.status === "in_progress" && (
                       <Button size="sm" variant="success" onClick={() => openCompleteModal(b)}>تکمیل خدمت و ثبت اتمام</Button>
                     )}
-                    {(b.status === "pending" || b.status === "confirmed") && (
+                    {directCancelOk && (
                       <Button size="sm" variant="outline" className="text-danger" onClick={() => handleAction(b.id, "cancel_by_specialist")}>لغو رزرو</Button>
                     )}
                   </div>
+                  {b.contractId && <div className="mt-5"><ContractCancellationPanel contractId={b.contractId} /></div>}
                   {b.contractId && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="specialist" /></div>}
                 </div>
               );

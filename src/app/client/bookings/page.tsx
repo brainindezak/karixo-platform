@@ -14,6 +14,7 @@ import { Calendar } from "lucide-react";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
+import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
 
 interface Booking {
   id: string;
@@ -26,6 +27,7 @@ interface Booking {
   price: string;
   contractId: string | null;
   contractCurrency: "TOMAN" | "IRR" | null;
+  contractWorkflowVersion?: "v1_escrow" | "v2_direct" | null;
   createdAt: string;
 }
 
@@ -35,6 +37,8 @@ const statusMap: Record<string, { label: string; variant: "default" | "success" 
   payment_pending: { label: "نیازمند بررسی پرداخت", variant: "warning" },
   paid: { label: "پرداخت ثبت‌شده", variant: "success" },
   in_progress: { label: "در حال انجام کار", variant: "info" },
+  waiting_confirmation: { label: "پایان خدمت اعلام شد — در انتظار تأیید شما", variant: "warning" },
+  customer_confirmed: { label: "نهایی شد", variant: "success" },
   completed: { label: "تکمیل شده", variant: "success" },
   cancelled: { label: "لغو شده", variant: "danger" },
 };
@@ -105,13 +109,14 @@ export default function ClientBookingsPage() {
                   </div>
                   <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
                     <Link href={`/chat?booking=${encodeURIComponent(b.id)}`} className="rounded-xl border border-border px-3 py-2 text-xs font-medium text-accent">گفتگو درباره رزرو</Link>
-                    {(b.status === "pending" || b.status === "confirmed") && (
+                    {(b.status === "pending" || (b.status === "confirmed" && b.contractWorkflowVersion !== "v2_direct")) && (
                       <Button size="sm" variant="outline" onClick={() => handleCancel(b.id)}>لغو رزرو</Button>
                     )}
                     {b.status === "payment_pending" && (
                       <p className="text-sm text-text-secondary">پرداخت آنلاین این رزرو فعال نیست. برای بررسی وضعیت با پشتیبانی تماس بگیرید.</p>
                     )}
                   </div>
+                  {b.contractId && <div className="mt-4"><ContractCancellationPanel contractId={b.contractId} /></div>}
                   {b.contractId && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="client" /></div>}
                 </div>
               );

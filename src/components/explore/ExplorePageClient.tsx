@@ -184,7 +184,11 @@ function ExplorePageContent() {
       if (res.ok) {
         showToast("success", data.message || "متخصص انتخاب شد");
         setTimeout(() => {
-          router.push(`/client/payment?request=${offer.requestId}&offer=${offer.id}&amount=${offer.price}`);
+          if (data.data?.nextStep === "workspace") {
+            router.push(`/client/requests/${offer.requestId}`);
+          } else {
+            router.push(`/client/payment?request=${offer.requestId}&offer=${offer.id}&amount=${offer.price}`);
+          }
         }, 800);
       } else {
         showToast("error", data.message || "خطا در انتخاب متخصص");

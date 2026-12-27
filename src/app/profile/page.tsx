@@ -328,10 +328,90 @@ export default function ProfilePage() {
           </div>
         </div>
 
+        {/* Chat phone visibility (0138) */}
+        <PhoneVisibilityCard />
+
         {/* Account Deletion Card */}
         <AccountDeletionCard />
       </div>
     </AppPage>
+  );
+}
+
+// ─── Chat phone visibility (global default) ─────────────────────────────────
+// Default OFF: my raw phone number is never shown to a chat counterpart
+// unless I turn it on here (all conversations) or per conversation inside
+// the chat. The contract contact-unlock rule still applies on top.
+function PhoneVisibilityCard() {
+  const [visible, setVisible] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/users/profile", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json())?.data;
+        if (!cancelled && data) {
+          setVisible(data.showPhoneInChat === true);
+          setLoaded(true);
+        }
+      } catch {
+        /* keep default OFF */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const toggle = async () => {
+    if (busy || !loaded) return;
+    const next = !visible;
+    setBusy(true);
+    playClickTick();
+    try {
+      const res = await fetch("/api/users/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({ showPhoneInChat: next }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "خطا در ذخیره تنظیم نمایش شماره");
+      setVisible(next);
+      showToast("success", next ? "شماره شما در گفتگوها برای طرف مقابل نمایش داده می‌شود" : "نمایش شماره شما در گفتگوها خاموش شد");
+    } catch (e) {
+      showToast("error", e instanceof Error ? e.message : "خطا در ارتباط با سرور");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="surface-card p-6">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h3 className="mb-0.5 flex items-center gap-2 text-sm font-bold text-text">
+            <Phone size={15} className="text-accent" />
+            نمایش شماره تلفن در چت
+          </h3>
+          <p className="text-xs leading-relaxed text-text-muted">
+            به‌صورت پیش‌فرض شماره شما به طرف مقابل نمایش داده نمی‌شود. با روشن‌کردن این گزینه، در گفتگوهایی که قراردادشان فعال است شماره شما دیده می‌شود؛ تنظیم هر گفتگو در صفحه چت جدا قابل تغییر است.
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={visible}
+          aria-label="نمایش پیش‌فرض شماره تلفن در چت"
+          disabled={busy || !loaded}
+          onClick={() => void toggle()}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${visible ? "bg-success" : "bg-zinc-600"}`}
+        >
+          <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${visible ? "right-0.5" : "right-[22px]"}`} />
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -355,7 +435,7 @@ function AccountDeletionCard() {
       const res = await fetch("/api/users/profile/delete", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ reason: reason.trim() || undefined }),
+        body: JSON.stringify({ reason: reason.trim() || undefined, confirmation: confirmText }),
       });
       const data = await res.json();
 
@@ -369,9 +449,12 @@ function AccountDeletionCard() {
         } catch {}
         broadcastAuthChange();
         setTimeout(() => router.push("/"), 2000);
-      } else if (data.error === "ACTIVE_PROJECT") {
+      } else if (data.error === "ACTIVE_PROJECT" || data.error === "COMMISSION_DUE" || data.error === "OPEN_DISPUTE" || data.error === "PENDING_CANCELLATION") {
         showToast("error", data.message);
         setOpen(false);
+        if (data.error === "COMMISSION_DUE") {
+          router.push("/specialist/commission");
+        }
       } else {
         showToast("error", data.message || "خطا در حذف حساب");
       }

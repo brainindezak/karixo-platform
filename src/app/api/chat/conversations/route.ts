@@ -5,6 +5,7 @@ import { decodeChatCursor } from "@/core/chat-cursor";
 import { db } from "@/db";
 import { conversations, messages, requests, specialistProfiles, users, userBlocks, serviceContracts } from "@/db/schema";
 import { isContactUnlocked } from "@/core/finance/contactUnlock";
+import { effectivePhoneVisible } from "@/core/chat/phoneVisibility";
 import { CHAT_PRIVATE, chatError, chatMembership, chatNotFound, isChatId, readChatJson, withChatCaller } from "../../_lib/chat-access";
 import { enforceRateLimit } from "../../_lib/rate-limit";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
@@ -23,8 +24,16 @@ export interface ConversationOutput {
   counterpartProfileId: string | null;
   /** Contact is revealed once the request payment is confirmed. */
   contactUnlocked: boolean;
-  /** Counterpart phone — only when contactUnlocked. */
+  /**
+   * Counterpart phone — only when contactUnlocked AND the counterpart
+   * enabled phone visibility for themselves (0138). Null otherwise; the raw
+   * number is never serialized for an owner who kept it hidden.
+   */
   counterpartPhone: string | null;
+  /** Whether *I* chose to show my phone in this conversation (drives the toggle). */
+  myPhoneVisible: boolean;
+  /** Whether the counterpart chose to show their phone in this conversation. */
+  counterpartPhoneVisible: boolean;
   isBlocked: boolean;
   blockedByMe: boolean;
   canSend: boolean;
@@ -73,6 +82,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       requestTitle: requests.title,
       requestStatus: requests.status,
       contactUnlockRule: serviceContracts.contactUnlockRule,
+      contractWorkflowVersion: serviceContracts.workflowVersion,
       contractStatus: serviceContracts.status,
     })
     .from(conversations)
@@ -108,10 +118,10 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
   // Resolve display names + phones: customer (users by id) + specialist
   // (profile → user).
   const customerIds = [...new Set(convRows.map((r) => r.conversation.customerId).filter(Boolean))];
-  const customerUsers = new Map<string, { firstName: string | null; lastName: string | null; phone: string | null }>();
+  const customerUsers = new Map<string, { firstName: string | null; lastName: string | null; phone: string | null; showPhoneInChat: boolean }>();
   if (customerIds.length > 0) {
     const rows = await db
-      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, phone: users.phone })
+      .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, phone: users.phone, showPhoneInChat: users.showPhoneInChat })
       .from(users)
       .where(
         inArray(users.id, customerIds.filter((id): id is string => !!id))
@@ -120,7 +130,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
   }
 
   const profileIds = [...new Set(convRows.map((r) => r.conversation.specialistId).filter(Boolean))];
-  const specialistUsers = new Map<string, { firstName: string | null; lastName: string | null; phone: string | null; userId: string | null }>();
+  const specialistUsers = new Map<string, { firstName: string | null; lastName: string | null; phone: string | null; userId: string | null; showPhoneInChat: boolean }>();
   if (profileIds.length > 0) {
     const rows = await db
       .select({
@@ -128,6 +138,7 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
         firstName: users.firstName,
         lastName: users.lastName,
         phone: users.phone,
+        showPhoneInChat: users.showPhoneInChat,
         userId: users.id,
       })
       .from(specialistProfiles)
@@ -150,11 +161,11 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
     const conv = row.conversation;
     const isCustomer = conv.customerId === userId;
     const specialistUser = conv.specialistId
-      ? specialistUsers.get(conv.specialistId) ?? { firstName: null, lastName: null, phone: null, userId: null }
-      : { firstName: null, lastName: null, phone: null, userId: null };
+      ? specialistUsers.get(conv.specialistId) ?? { firstName: null, lastName: null, phone: null, userId: null, showPhoneInChat: false }
+      : { firstName: null, lastName: null, phone: null, userId: null, showPhoneInChat: false };
     const customerUser = conv.customerId
-      ? customerUsers.get(conv.customerId) ?? { firstName: null, lastName: null, phone: null }
-      : { firstName: null, lastName: null, phone: null };
+      ? customerUsers.get(conv.customerId) ?? { firstName: null, lastName: null, phone: null, showPhoneInChat: false }
+      : { firstName: null, lastName: null, phone: null, showPhoneInChat: false };
 
     const counterpartUserId = isCustomer ? specialistUser.userId : conv.customerId;
     const counterpartProfileId = isCustomer ? conv.specialistId : null;
@@ -163,8 +174,23 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       (blockedPairs.has(`${userId}:${counterpartUserId}`) || blockedPairs.has(`${counterpartUserId}:${userId}`)));
     const contactUnlocked = !isBlocked && row.contractStatus === "active" && row.contactUnlockRule !== null && isContactUnlocked({
       requestStatus: row.requestStatus, contactUnlockRule: row.contactUnlockRule,
+      workflowVersion: row.contractWorkflowVersion,
     });
-    const counterpartPhone = contactUnlocked ? (isCustomer ? specialistUser.phone : customerUser.phone) : null;
+    // Phone visibility is each participant's own choice (0138): per-
+    // conversation override wins over the global default (OFF). Both flags
+    // are exposed so the UI can render honest toggles/hints — but the raw
+    // number is serialized only when unlocked AND the owner opted in.
+    const myPhoneVisible = effectivePhoneVisible({
+      globalDefault: isCustomer ? customerUser.showPhoneInChat : specialistUser.showPhoneInChat,
+      conversationOverride: isCustomer ? conv.customerShowPhone : conv.specialistShowPhone,
+    });
+    const counterpartPhoneVisible = effectivePhoneVisible({
+      globalDefault: isCustomer ? specialistUser.showPhoneInChat : customerUser.showPhoneInChat,
+      conversationOverride: isCustomer ? conv.specialistShowPhone : conv.customerShowPhone,
+    });
+    const counterpartPhone = contactUnlocked && counterpartPhoneVisible
+      ? (isCustomer ? specialistUser.phone : customerUser.phone)
+      : null;
 
     const participantName = isCustomer
       ? `${specialistUser.firstName ?? ""} ${specialistUser.lastName ?? ""}`.trim() || "متخصص"
@@ -183,6 +209,8 @@ async function getConversationsForCaller(userId: string, role: string, privacy: 
       counterpartProfileId,
       contactUnlocked,
       counterpartPhone,
+      myPhoneVisible,
+      counterpartPhoneVisible,
       isBlocked,
       blockedByMe: Boolean(counterpartUserId && blockedPairs.has(`${userId}:${counterpartUserId}`)),
       canSend: Boolean(counterpartUserId && !isBlocked && conv.isActive && conv.status === "active"),
@@ -265,6 +293,49 @@ export async function POST(req: NextRequest) {
   } catch (error) {
     console.warn("Chat open unavailable", { code: safeServiceErrorCode(error) });
     return chatError(503, "CHAT_UNAVAILABLE", "گفتگو فعلاً در دسترس نیست");
+  }
+  });
+}
+
+/**
+ * PATCH /api/chat/conversations — set MY phone visibility for ONE
+ * conversation. Body: { conversationId, visible }. The counterpart's
+ * visibility is never writable here; membership is re-proven inside the
+ * transaction, and the response is the freshly serialized conversation so
+ * the UI toggle always reflects server truth.
+ */
+export async function PATCH(req: NextRequest) {
+  return withChatCaller(req, async (auth) => {
+  const user = auth.callerUser.user;
+  const body = await readChatJson(req);
+  if (!body || !isChatId(body.conversationId) || typeof body.visible !== "boolean") {
+    return chatError(400, "VALIDATION_ERROR", "شناسه گفتگو و وضعیت نمایش شماره الزامی است");
+  }
+  const limited = await enforceRateLimit(req, "chat:phone-visibility", { max: 60, windowMs: 60_000 }, user.id);
+  if (limited) return limited;
+  const conversationId: string = body.conversationId;
+  const visible: boolean = body.visible;
+  try {
+    const updated = await db.transaction(async (tx) => {
+      const membership = await chatMembership(conversationId, user, tx);
+      if (!membership) return false;
+      const patch = membership.conversation.customerId === user.id
+        ? { customerShowPhone: visible }
+        : { specialistShowPhone: visible };
+      await tx.update(conversations)
+        .set({ ...patch, updatedAt: new Date() })
+        .where(eq(conversations.id, conversationId));
+      return true;
+    });
+    if (!updated) return chatNotFound();
+    const privacy = await chatPrivacyFiltersEnabled();
+    const result = await getConversationsForCaller(user.id, user.role, privacy, eq(conversations.id, conversationId), null, "", 1);
+    const conversation = result.data[0];
+    if (!conversation) return chatNotFound();
+    return NextResponse.json({ success: true, data: conversation }, { headers: CHAT_PRIVATE });
+  } catch (error) {
+    console.warn("Chat phone visibility update unavailable", { code: safeServiceErrorCode(error) });
+    return chatError(503, "CHAT_UNAVAILABLE", "تغییر تنظیم نمایش شماره فعلاً در دسترس نیست");
   }
   });
 }

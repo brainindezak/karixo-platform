@@ -17,7 +17,7 @@ import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trus
 import { resolveRiskProfiles } from "@/db/catalog";
 import { computeTrustScore } from "@/core/trust/marketplaceTrust";
 import { loadProfessionalTrustEvidence, computeProfessionalTrust, PROFILE_TAG_LABELS_FA } from "@/core/trust/professionalTrust";
-import { getRealReviewStats, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
+import { getRealReviewStats, LICENSE_FREE_OR_QUALIFIED_CONDITION, PUBLIC_SPECIALIST_CONDITIONS } from "@/services/search/specialistSearch";
 import { activeServiceCategoryChain } from "@/db/catalog";
 import { requireMarketplaceClient } from "../../../_lib/slice";
 
@@ -48,11 +48,11 @@ export async function GET(
       skills: sql<string[]>`coalesce(array(
         select distinct svc.name from ${specialistServices} ss
         inner join ${services} svc on svc.id = ss.service_id
-        inner join ${specialistServiceQualifications} q
+        left join ${specialistServiceQualifications} q
           on q.specialist_id = ss.specialist_id and q.service_id = ss.service_id
         where ss.specialist_id = ${specialistProfiles.id}
           and ss.is_active = true and svc.is_active = true
-          and q.status = 'approved' and (q.expires_at is null or q.expires_at > now())
+          and ${LICENSE_FREE_OR_QUALIFIED_CONDITION}
           and ${activeServiceCategoryChain(sql`svc.category_id`)}
         order by svc.name
       ), ARRAY[]::text[])`,

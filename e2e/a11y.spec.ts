@@ -215,16 +215,16 @@ test.describe("P7 accessibility gate", () => {
     const cookies = (await client.storageState()).cookies;
     await page.context().addCookies(cookies);
     await page.goto(`/client/requests/${requestId}`);
-    await expect(page.getByRole("button", { name: /پذیرش و پرداخت امن/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /پذیرش پیشنهاد و ثبت قرارداد/ })).toBeVisible();
 
-    const openButton = page.getByRole("button", { name: /پذیرش و پرداخت امن/ });
+    const openButton = page.getByRole("button", { name: /پذیرش پیشنهاد و ثبت قرارداد/ });
     await openButton.focus();
     await openButton.click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
 
     // Same confirm/cancel buttons, same order (confirm first) — E2E contract.
-    const confirm = page.getByRole("button", { name: /تایید و انتقال به درگاه/ });
+    const confirm = page.getByRole("button", { name: /تایید و ثبت قرارداد/ });
     const cancel = page.getByRole("button", { name: "انصراف" });
     await expect(confirm).toBeVisible();
     await expect(cancel).toBeVisible();

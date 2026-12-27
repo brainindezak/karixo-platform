@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, Suspense } from "react";
+import { useState, Suspense, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ShieldCheck, CreditCard, Lock, CheckCircle } from "lucide-react";
@@ -30,6 +30,24 @@ function PaymentFlow() {
 
   const quoteQuery = usePaymentQuoteQuery(requestId || null);
   const quote = quoteQuery.data ?? null;
+
+  // New-model (v2_direct) contracts settle the service fee directly with
+  // the specialist — this gateway page is legacy v1_escrow only. Bounce
+  // v2 customers back to the project workspace instead of a dead payment.
+  useEffect(() => {
+    if (!requestId) return;
+    let active = true;
+    fetch(`/api/requests/${requestId}`, { headers: { "Content-Type": "application/json" } })
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d.success && d.data?.workflowVersion === "v2_direct") {
+          showToast("info", "این قرارداد پرداخت مستقیم با متخصص دارد؛ پرداخت کاریخو لازم نیست");
+          router.replace(`/client/requests/${requestId}`);
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [requestId, router]);
 
   const amount = quote?.serviceAmount ?? 0;
   const commission = quote?.platformFee ?? 0;

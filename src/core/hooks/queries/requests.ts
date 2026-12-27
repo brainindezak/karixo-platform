@@ -21,6 +21,7 @@ export interface RequestListItem {
   selectedSpecialistId?: string | null;
   provinceName?: string | null;
   cityName?: string | null;
+  workflowVersion?: string | null;
 }
 
 /** Client dashboard / specialist opportunities — GET /api/requests (role-scoped). */

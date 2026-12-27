@@ -307,6 +307,10 @@ export const users = pgTable(
     termsAcceptedAt: timestamp("terms_accepted_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+    // Chat phone visibility (0138): the raw number is serialized to a
+    // counterpart only when the OWNER enabled it here (global default, OFF)
+    // or per conversation. Per-conversation overrides win over this default.
+    showPhoneInChat: boolean("show_phone_in_chat").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -954,6 +958,10 @@ export const conversations = pgTable(
       .default([]),
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
     lastMessagePreview: text("last_message_preview"),
+    // Per-conversation phone-visibility overrides (0138). NULL = inherit the
+    // participant's global users.show_phone_in_chat default (OFF).
+    customerShowPhone: boolean("customer_show_phone"),
+    specialistShowPhone: boolean("specialist_show_phone"),
     isActive: boolean("is_active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -1545,6 +1553,56 @@ export const specialistInvitations = pgTable(
     index("idx_specialist_invitations_request").on(table.requestId, table.createdAt),
     index("idx_specialist_invitations_customer").on(table.customerUserId, table.createdAt),
     index("idx_specialist_invitations_specialist_profile").on(table.specialistId, table.status),
+  ],
+);
+
+// ─── CONTRACT CANCELLATIONS (0138, post-acceptance staged cancellation) ────
+// Evidence-preserving cancellation process for accepted offers/contracts:
+// pre-start requests are mutual (pending → agreed/rejected/withdrawn),
+// post-start requests escalate to a dispute, and the API refuses while any
+// non-voided commission invoice exists so cancellation can never evade the
+// commission obligation. One pending row per contract (partial unique index).
+export const contractCancellations = pgTable(
+  "contract_cancellations",
+  {
+    id: text("id").primaryKey(),
+    contractId: text("contract_id")
+      .notNull()
+      .references(() => serviceContracts.id, { onDelete: "restrict" }),
+    requestId: text("request_id").references(() => requests.id, { onDelete: "set null" }),
+    bookingId: text("booking_id").references(() => bookings.id, { onDelete: "set null" }),
+    customerUserId: text("customer_user_id")
+      .notNull()
+      .references(() => users.id),
+    specialistUserId: text("specialist_user_id")
+      .notNull()
+      .references(() => users.id),
+    requestedByUserId: text("requested_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    requestedByRole: varchar("requested_by_role", { length: 16 }).$type<"client" | "specialist">().notNull(),
+    reason: text("reason").notNull(),
+    status: varchar("status", { length: 24 })
+      .$type<"pending" | "withdrawn" | "rejected" | "cancelled" | "dispute_escalated">()
+      .notNull()
+      .default("pending"),
+    decidedByUserId: text("decided_by_user_id").references(() => users.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("contract_cancellations_one_pending")
+      .on(table.contractId)
+      .where(sql`${table.status} = 'pending'`),
+    index("idx_contract_cancellations_contract").on(table.contractId, table.createdAt),
+    index("idx_contract_cancellations_request").on(table.requestId, table.createdAt),
+    index("idx_contract_cancellations_booking").on(table.bookingId),
+    index("idx_contract_cancellations_customer").on(table.customerUserId),
+    index("idx_contract_cancellations_specialist").on(table.specialistUserId),
+    index("idx_contract_cancellations_requested_by").on(table.requestedByUserId),
+    index("idx_contract_cancellations_decided_by").on(table.decidedByUserId),
   ],
 );
 

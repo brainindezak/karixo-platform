@@ -893,6 +893,13 @@
       "when": 1798891200000,
       "tag": "0137_v2_commission_at_declaration",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1798977600000,
+      "tag": "0138_phone_visibility_cancellations_and_deletion_anonymize",
+      "breakpoints": true
     }
   ]
 }

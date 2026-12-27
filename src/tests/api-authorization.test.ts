@@ -283,7 +283,10 @@ for (const [route, budget] of [
   // Marketplace v2 (direct model) adds request invitations GET/POST/PATCH,
   // specialist invitation inbox GET/POST, the commission callback GET and
   // the admin commission-invoice void POST: 3 routes / 7 handlers.
-  check("route census matches the reviewed API surface", routes.length === 192 && handlerCount === 254, { routeFiles: routes.length, handlers: handlerCount });
+  // Supplementary mission adds the staged contract-cancellation routes
+  // (GET/POST list + create, PATCH decision: 2 routes / 3 handlers) and the
+  // per-conversation phone-visibility PATCH on chat conversations (+1 handler).
+  check("route census matches the reviewed API surface", routes.length === 194 && handlerCount === 258, { routeFiles: routes.length, handlers: handlerCount });
   check("verified DB session establishes the opt-in RLS identity scope only after session/account validation", (() => {
     const auth = readFileSync(join(process.cwd(), "src/app/api/_lib/session-manager.ts"), "utf8");
     const pool = readFileSync(join(process.cwd(), "src/db/index.ts"), "utf8");

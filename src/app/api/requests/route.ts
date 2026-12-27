@@ -8,7 +8,7 @@ import { analyticsService } from "@/core/services/analyticsService";
 import { serviceIdFromSlug } from "@/db/service-ids";
 import {
   ensureClientProfile,
-  fetchRequestsForCaller,
+  fetchRequestsForCallerWithMeta,
   withCallerUser,
 } from "../_lib/slice";
 
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   return withCallerUser(req, async (auth) => {
 
   const url = new URL(req.url);
-  const result = await fetchRequestsForCaller(auth.callerUser, {
+  const { requests: result, matchMode } = await fetchRequestsForCallerWithMeta(auth.callerUser, {
     status: url.searchParams.get("status") ?? undefined,
     categoryId: url.searchParams.get("categoryId") ?? undefined,
     search: url.searchParams.get("search") ?? undefined,
@@ -33,7 +33,9 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({
     success: true,
-    data: { requests: result, total: result.length },
+    // matchMode (specialists): how the board was filtered — drives the
+    // opportunities empty-state guidance. Null for non-specialists.
+    data: { requests: result, total: result.length, matchMode: auth.callerUser.user.role === "specialist" ? matchMode : null },
   });
   });
 }
