@@ -1,9 +1,11 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Search, Target } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { Alert } from "@/components/ui/Alert";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { SearchPicker } from "@/components/ui/SearchPicker";
@@ -51,6 +53,10 @@ export default function OpportunitiesListPage() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Server-side match mode (slice): configured = filtered by this
+  // specialist's real service-provision settings; legacy = skills fallback
+  // (settings not configured yet); unavailable = account paused; all = unfiltered.
+  const [matchMode, setMatchMode] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -118,7 +124,10 @@ export default function OpportunitiesListPage() {
         if (!res.ok) {
           throw new Error(data.message || "خطا در دریافت فرصت‌ها");
         }
-        if (active && data.success) setOpportunities(data.data.requests || []);
+        if (active && data.success) {
+          setOpportunities(data.data.requests || []);
+          setMatchMode(data.data.matchMode ?? null);
+        }
       } catch (e: unknown) {
         if (active) setError(e instanceof Error ? e.message : "خطا در ارتباط با سرور");
       } finally {
@@ -187,6 +196,25 @@ export default function OpportunitiesListPage() {
             </Button>
           }
         />
+
+        {!loading && matchMode === "configured" && (
+          <Alert tone="info" title="تطبیق هوشمند فرصت‌ها فعال است">
+            فقط فرصت‌هایی نمایش داده می‌شوند که با خدمات انتخابی، محدوده فعالیت، شیوه ارائه خدمت و شرایط صلاحیت شما مطابقت دارند. برای تغییر،{" "}
+            <Link href="/specialist/services" className="font-bold text-accent underline underline-offset-2">
+              خدمات و محدوده فعالیت
+            </Link>{" "}
+            را مدیریت کنید.
+          </Alert>
+        )}
+        {!loading && matchMode === "legacy" && (
+          <Alert tone="warning" title="تنظیمات تطبیق فرصت‌ها کامل نیست">
+            فرصت‌ها فعلاً بر اساس مهارت‌های ثبت‌شده نمایش داده می‌شوند. با تنظیم{" "}
+            <Link href="/specialist/services" className="font-bold text-accent underline underline-offset-2">
+              خدمات و محدوده فعالیت
+            </Link>
+            ، فقط پیشنهادهای کاملاً متناسب را دریافت خواهید کرد.
+          </Alert>
+        )}
 
         <div className="surface-card p-5">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -267,6 +295,7 @@ export default function OpportunitiesListPage() {
                   onChange={(e) => setTypeFilter(e.target.value)}
                   aria-label="نوع فرصت"
                 />
+                {matchMode !== "configured" && (
                 <button
                   onClick={() => setRecommended((v) => !v)}
                   className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold transition-colors ${
@@ -278,6 +307,7 @@ export default function OpportunitiesListPage() {
                   <Target size={14} />
                   درخواست‌های متناسب با مهارت من
                 </button>
+                )}
               </>
             )}
           </div>
@@ -300,16 +330,45 @@ export default function OpportunitiesListPage() {
           />
         ) : opportunities.length === 0 ? (
           <div className="surface-card">
-            <EmptyState
-              icon={<Search size={32} />}
-              title="فرصت شغلی جدیدی یافت نشد"
-              description="فیلترها را تغییر دهید یا بعداً مجدداً بررسی فرمایید."
-              action={
-                <Button variant="outline" size="sm" onClick={resetFilters}>
-                  حذف فیلترها
-                </Button>
-              }
-            />
+            {matchMode === "unavailable" ? (
+              <EmptyState
+                icon={<Search size={32} />}
+                title="فرصت جدیدی برای نمایش وجود ندارد"
+                description="در حال حاضر دریافت فرصت جدید برای حساب شما فعال نیست. با تکمیل پروفایل و فعال‌بودن حساب، فرصت‌های متناسب دوباره نمایش داده می‌شوند."
+                action={
+                  <Link href="/specialist/dashboard">
+                    <Button variant="outline" size="sm">مشاهده وضعیت حساب</Button>
+                  </Link>
+                }
+              />
+            ) : matchMode === "configured" ? (
+              <EmptyState
+                icon={<Search size={32} />}
+                title="فرصت متناسبی در بازار یافت نشد"
+                description="فرصت‌ها فقط بر اساس خدمات انتخابی، محدوده فعالیت و شیوه ارائه شما نمایش داده می‌شوند. اگر فرصت مناسبی نمی‌بینید، فیلترها را حذف کنید یا در تنظیمات، خدمات و محدوده فعالیت خود را گسترش دهید."
+                action={
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <Link href="/specialist/services">
+                      <Button size="sm">مدیریت خدمات و محدوده فعالیت</Button>
+                    </Link>
+                    <Button variant="outline" size="sm" onClick={resetFilters}>
+                      حذف فیلترها
+                    </Button>
+                  </div>
+                }
+              />
+            ) : (
+              <EmptyState
+                icon={<Search size={32} />}
+                title="فرصت شغلی جدیدی یافت نشد"
+                description="فیلترها را تغییر دهید یا بعداً مجدداً بررسی فرمایید."
+                action={
+                  <Button variant="outline" size="sm" onClick={resetFilters}>
+                    حذف فیلترها
+                  </Button>
+                }
+              />
+            )}
           </div>
         ) : (
           <div className="space-y-3">
