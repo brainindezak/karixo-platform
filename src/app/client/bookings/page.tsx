@@ -96,7 +96,9 @@ export default function ClientBookingsPage() {
         ) : (
           <div className="space-y-3">
             {bookings.map((b) => {
-              const meta = statusMap[b.status] || { label: b.status, variant: "default" as const };
+              const meta = b.contractWorkflowVersion === "v2_direct" && b.status === "completed"
+                ? { label: "پایان خدمت اعلام شد", variant: "success" as const }
+                : statusMap[b.status] || { label: b.status, variant: "default" as const };
               return (
                 <div key={b.id} className="surface-card surface-card-hover p-5">
                   <div className="flex items-start justify-between gap-4">
@@ -117,7 +119,7 @@ export default function ClientBookingsPage() {
                     )}
                   </div>
                   {b.contractId && <div className="mt-4"><ContractCancellationPanel contractId={b.contractId} /></div>}
-                  {b.contractId && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="client" /></div>}
+                  {b.contractId && b.contractWorkflowVersion !== "v2_direct" && <div className="mt-4"><ContractAmountPanel contractId={b.contractId} currency={b.contractCurrency ?? "TOMAN"} participantRole="client" /></div>}
                 </div>
               );
             })}

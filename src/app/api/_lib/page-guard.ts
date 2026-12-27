@@ -107,6 +107,7 @@ export async function requireServerPageRole(
       // the trust center and stay reachable; everything else opens as soon
       // as the service is configured.
       const allowedForOnboarding =
+        pathname === COMMISSION_PAYMENT_PATH || pathname.startsWith(`${COMMISSION_PAYMENT_PATH}/`) ||
         pathname === "/specialist/services" || pathname.startsWith("/specialist/services/") ||
         pathname === "/specialist/verification" || pathname.startsWith("/specialist/verification/") ||
         pathname === "/specialist/trust" || pathname.startsWith("/specialist/trust/") ||
@@ -116,20 +117,10 @@ export async function requireServerPageRole(
         redirect(nextOnboardingPath);
       }
     }
-    // Marketplace v2 commission lock (page layer): a specialist with an
-    // unpaid issued commission invoice is redirected to the commission
-    // payment page from every normal surface. The API layer enforces the
-    // same lock with 423; this prevents rendering locked pages at all.
-    const lockHeaders = await headers();
-    const lockPathname = (() => {
-      try { return new URL(lockHeaders.get("x-karixo-path") ?? "", "https://karixo.invalid").pathname; }
-      catch { return ""; }
-    })();
-    if (!isCommissionLockExemptPage(lockPathname) && lockPathname.startsWith("/specialist")) {
-      if (await specialistHasCommissionDue(account.id)) {
-        redirect(COMMISSION_PAYMENT_PATH);
-      }
-    }
+    // The commission lock's PAGE layer is enforced site-wide from the root
+    // layout (enforceSpecialistCommissionPageLock), which runs before this
+    // layout guard — a locked specialist never reaches this far on any
+    // non-payment page.
   }
 
   // A password issued by a super admin (or expired by policy) must be replaced
@@ -146,6 +137,45 @@ export async function requireServerPageRole(
   }
 
   return { id: account.id, role };
+}
+
+/**
+ * Site-wide commission lock (page layer), enforced from the root layout so
+ * it covers EVERY page — private areas and public pages alike. A logged-in
+ * specialist with an unpaid issued commission invoice can reach ONLY the
+ * commission payment page; every other navigation (direct URL entry,
+ * re-login after logout, a stale session, another device) redirects there.
+ * The lock is derived from PostgreSQL on each request, so it survives
+ * logout/login and lifts the moment the verified payment marks the invoice
+ * paid. API routes never render layouts and keep their own guard (423 in
+ * the caller slice) with its narrow exemptions.
+ */
+export async function enforceSpecialistCommissionPageLock(): Promise<void> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE)?.value;
+  if (!token) return;
+
+  const account = await validateSessionAccount(token);
+  if (!account || (account.role as Role) !== "specialist") return;
+
+  const requestHeaders = await headers();
+  const pathname = (() => {
+    try { return new URL(requestHeaders.get("x-karixo-path") ?? "", "https://karixo.invalid").pathname; }
+    catch { return ""; }
+  })();
+  if (isCommissionLockExemptPage(pathname)) return;
+
+  let due = false;
+  try {
+    due = await specialistHasCommissionDue(account.id);
+  } catch (error) {
+    // Fail open on a transient DB error rather than bricking every public
+    // page for logged-in users; the lock re-derives on the next request and
+    // the API layer still enforces 423 for protected calls.
+    console.error("[commission-lock] page check failed", error);
+    return;
+  }
+  if (due) redirect(COMMISSION_PAYMENT_PATH);
 }
 
 /** Any authenticated user (all roles except guest). */

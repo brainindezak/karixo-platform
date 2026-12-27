@@ -6,13 +6,16 @@
 // it lifts atomically when the verified payment marks the invoice paid.
 //
 // Allowed while locked (deliberately narrow):
+//   - the commission PAYMENT PAGE itself — the only page reachable at all
+//     (enforced site-wide from the root layout, incl. public pages and
+//     after logout/login),
 //   - the commission invoice/payment APIs themselves,
 //   - the Zibal commission callback,
-//   - support tickets (commission disputes),
+//   - support tickets API (commission disputes),
 //   - auth endpoints (login/logout/session),
 //   - essential prior-obligation actions on already-accepted projects
-//     (request transitions, booking actions, contract amount decisions) —
-//     their own ownership/state-machine/capability gates still apply.
+//     (request transitions, booking actions) — their own
+//     ownership/state-machine/capability gates still apply.
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { commissionInvoices } from "@/db/schema";
@@ -36,15 +39,16 @@ export function isCommissionLockExemptPath(pathname: string): boolean {
   );
 }
 
-/** Page-level exemptions while locked (commission page + support). */
+/**
+ * Page-level exemption while locked: ONLY the commission payment page.
+ * A specialist who owes commission cannot reach any other page of the site
+ * (enforced site-wide from the root layout) — there is no page-level way
+ * around paying. Support/notifications pages are therefore NOT exempt.
+ */
 export function isCommissionLockExemptPage(pathname: string): boolean {
   return (
     pathname === COMMISSION_PAYMENT_PATH ||
-    pathname.startsWith(`${COMMISSION_PAYMENT_PATH}/`) ||
-    pathname === "/support" ||
-    pathname.startsWith("/support/") ||
-    pathname === "/notifications" ||
-    pathname.startsWith("/notifications/")
+    pathname.startsWith(`${COMMISSION_PAYMENT_PATH}/`)
   );
 }
 

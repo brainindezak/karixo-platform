@@ -49,6 +49,7 @@ export async function POST(req: NextRequest, { params }: Params) {
         customerUserId: serviceContracts.customerUserId,
         requestId: serviceContracts.requestId,
         bookingId: serviceContracts.bookingId,
+        workflowVersion: serviceContracts.workflowVersion,
         specialistId: serviceContracts.specialistId,
         specialistUserId: specialistProfiles.userId,
       }).from(serviceContracts).innerJoin(specialistProfiles, eq(specialistProfiles.id, serviceContracts.specialistId))
@@ -61,6 +62,10 @@ export async function POST(req: NextRequest, { params }: Params) {
         .where(and(eq(contractAmountVersions.id, versionId), eq(contractAmountVersions.contractId, contractId)))
         .limit(1);
       if (!version) return { kind: "not_found" as const };
+      // Marketplace v2: no bilateral amount agreement exists. The amount is
+      // frozen at acceptance and completion is the specialist's sole final
+      // declaration — amount-version decisions are refused for v2 contracts.
+      if (contract.workflowVersion === "v2_direct") return { kind: "v2_amount_locked" as const };
       if (version.status === "approved" && decision === "approve") return { kind: "already_approved" as const, row: version };
       if (version.status !== "pending") return { kind: "conflict" as const, row: version };
       if (decision === "approve" && version.amountKind === "final") {
@@ -98,46 +103,15 @@ export async function POST(req: NextRequest, { params }: Params) {
       return updated ? { kind: "done" as const, row: updated } : { kind: "conflict" as const, row: version };
     });
 
+    if (result.kind === "v2_amount_locked") return NextResponse.json({ error: "AMOUNT_LOCKED_V2", message: "مبلغ قراردادهای مدل جدید هنگام پذیرش تثبیت شده است و نیازمند توافق یا تأیید دوطرفه نیست" }, { status: 409 });
     if (result.kind === "not_found") return NextResponse.json({ error: "NOT_FOUND" }, { status: 404 });
     if (result.kind === "conflict") return NextResponse.json({ error: "AMOUNT_VERSION_CONFLICT", data: serialize(result.row) }, { status: 409 });
     if (result.kind === "service_not_completed") return NextResponse.json({ error: "SERVICE_NOT_COMPLETED", message: "تأیید مبلغ نهایی تا ثبت تکمیل خدمت ممکن نیست" }, { status: 409 });
 
-    // Marketplace v2: bilateral agreement on a v2_direct final amount
-    // ensures the commission outcome for THIS revision. The obligation
-    // normally already settled at the specialist's declaration (0137), so
-    // this is an idempotent ensure — except when the amount was revised
-    // after issuance (customer rejected, new revision approved), where the
-    // stale unpaid invoice is voided and replaced. Participation was
-    // verified inside the transaction above; a retry is safe.
-    let commission: { status: string; invoiceKind?: string } | undefined;
-    if (decision === "approve" && result.row.status === "approved" && result.row.amountKind === "final") {
-      const [contract] = await db
-        .select({
-          workflowVersion: serviceContracts.workflowVersion,
-          specialistUserId: specialistProfiles.userId,
-        })
-        .from(serviceContracts)
-        .innerJoin(specialistProfiles, eq(specialistProfiles.id, serviceContracts.specialistId))
-        .where(eq(serviceContracts.id, contractId))
-        .limit(1);
-      if (contract?.workflowVersion === "v2_direct" && contract.specialistUserId) {
-        const { issueCommissionInvoice } = await import("@/services/finance/commission-invoice-service");
-        // Invoice INSERT policy + guard trigger require the specialist's
-        // bound identity and created_by; participation was verified in the
-        // approval transaction above.
-        const issued = await issueCommissionInvoice(
-          { kind: "user", subject: contract.specialistUserId },
-          contractId,
-          { allowParticipantTrigger: true, replaceStaleUnpaid: true },
-        );
-        commission = { status: "issued", invoiceKind: issued.kind };
-      }
-    }
-
     return NextResponse.json({
       success: true,
       idempotent: result.kind === "already_approved",
-      data: { ...serialize(result.row), ...(commission ? { commission } : {}) },
+      data: { ...serialize(result.row) },
     }, { headers: privateHeaders });
   });
 }

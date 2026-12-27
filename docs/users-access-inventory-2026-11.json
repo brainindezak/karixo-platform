@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 973,
+    "typescriptFiles": 974,
     "drizzleAll": {
       "from": 69,
       "innerJoin": 18,
@@ -113,7 +113,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 298,
+      "line": 300,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchRequestDetail",
@@ -130,7 +130,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 377,
+      "line": 380,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchRequestDetail",
@@ -148,7 +148,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 885,
+      "line": 891,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchOffersForCaller",
@@ -1145,7 +1145,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/reviews/route.ts",
-      "line": 66,
+      "line": 70,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "GET",
@@ -4773,28 +4773,28 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 594,
+      "line": 647,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 661,
+      "line": 714,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 678,
+      "line": 731,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 691,
+      "line": 744,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },

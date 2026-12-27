@@ -90,7 +90,7 @@ export async function GET(req: NextRequest) {
     id:bookings.id,specialistId:bookings.specialistId,clientId:bookings.clientId,serviceId:bookings.serviceId,
     bookingDate:bookings.bookingDate,startTime:bookings.startTime,endTime:bookings.endTime,status:bookings.status,
     price:bookings.price,clientNotes:bookings.clientNotes,createdAt:bookings.createdAt,
-    contractId:serviceContracts.id,contractCurrency:serviceContracts.currency,contractWorkflowVersion:serviceContracts.workflowVersion,
+    contractId:serviceContracts.id,contractCurrency:serviceContracts.currency,contractWorkflowVersion:serviceContracts.workflowVersion,contractAmountMinor:serviceContracts.amountMinor,
   }).from(bookings)
     .leftJoin(serviceContracts, eq(serviceContracts.bookingId, bookings.id))
     .where(conditions.length ? and(...conditions) : undefined)

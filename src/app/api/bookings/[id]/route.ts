@@ -11,7 +11,8 @@ import { requireCapability } from "../../_lib/capability";
 import { transitionBooking, BookingAction } from "@/core/booking/bookingStateMachine";
 import { withRlsUserTransaction } from "@/db/rls-identity";
 import { extractIp } from "@/core/utils/userAgent";
-import { declareV2Completion, finalizeV2Completion, parseFinalAmountMinor, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
+import { declareV2Completion, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
+import { notificationService } from "@/services/notification/notification-service";
 import { contractHasCommissionObligation } from "../../_lib/contract-cancellation";
 
 /** Internal: a payment landed while this transition waited for the row lock. */
@@ -106,7 +107,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   const body = await req.json().catch(() => null);
-  const { action, reason, location, qrCode, finalAmountMinor: rawFinalAmount, directReceiptConfirmed } = (body ?? {}) as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string; finalAmountMinor?: unknown; directReceiptConfirmed?: unknown };
+  const { action, reason, location, qrCode, directReceiptConfirmed } = (body ?? {}) as { action: BookingAction; reason?: string; location?: { lat: number; lng: number }; qrCode?: string; directReceiptConfirmed?: unknown };
 
   if (typeof action !== "string" || !action) {
     return NextResponse.json({ error: "VALIDATION", message: "action الزامی است" }, { status: 400 });
@@ -116,6 +117,25 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       (location != null && (!Number.isFinite(location.lat) || !Number.isFinite(location.lng) ||
         Math.abs(location.lat) > 90 || Math.abs(location.lng) > 180))) {
     return NextResponse.json({ error: "VALIDATION", message: "اطلاعات عملیات نامعتبر است" }, { status: 400 });
+  }
+
+  // Marketplace v2 bookings have NO customer confirmation step: the
+  // specialist's «تأیید پایان خدمت» is final (booking moves straight to
+  // `completed`). Refuse customer confirmation here; dissatisfaction goes
+  // through the dispute/support path only.
+  if (action === "customer_confirm" || action === "confirm_completion") {
+    const [confirmContract] = await db
+      .select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion })
+      .from(serviceContracts)
+      .where(eq(serviceContracts.bookingId, id))
+      .limit(1);
+    if (confirmContract?.workflowVersion === "v2_direct") {
+      return NextResponse.json({
+        error: "V2_NO_CUSTOMER_CONFIRMATION",
+        message: "در مدل جدید، تأیید نهایی پایان خدمت توسط متخصص انجام شده است؛ در صورت نارضایتی می‌توانید از مسیر اختلاف و پشتیبانی پیگیری کنید.",
+        data: { contractId: confirmContract.id },
+      }, { status: 409 });
+    }
   }
 
   // Anti-evasion guard (0138): a v2 direct booking settles commission at the
@@ -163,13 +183,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "TRANSITION_NOT_ALLOWED", message: result.message }, { status: 400 });
   }
 
-  // Marketplace v2 (direct booking): «تأیید پایان خدمت» declares the final
-  // amount received directly from the customer and records the
-  // specialist-approved final amount version; no escrow deadline is created.
-  // Legacy bookings (no contract, or a v1 contract) keep the path below.
+  // Marketplace v2 (direct booking): «تأیید پایان خدمت» is the specialist's
+  // sole final declaration. The amount is NOT read from the body — it comes
+  // from the snapshot frozen at booking creation (see declareV2Completion);
+  // the declaration records the specialist-approved final amount version,
+  // settles the commission, and moves the booking straight to `completed`.
+  // No escrow deadline and no customer confirmation follow. Legacy bookings
+  // (no contract, or a v1 contract) keep the path below.
   if (action === "complete_service" && result.nextStatus === "waiting_confirmation") {
     const [v2Contract] = await db
-      .select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion, currency: serviceContracts.currency })
+      .select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion })
       .from(serviceContracts)
       .where(eq(serviceContracts.bookingId, id))
       .limit(1);
@@ -180,17 +203,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           message: "برای ثبت پایان خدمت، تأیید دریافت مستقیم مبلغ از مشتری الزامی است",
         }, { status: 400 });
       }
-      const finalAmountMinor = parseFinalAmountMinor(rawFinalAmount);
-      if (!finalAmountMinor) {
-        return NextResponse.json({ error: "VALIDATION_ERROR", message: "مبلغ نهایی دریافت‌شده از مشتری معتبر نیست" }, { status: 400 });
-      }
       const declared = await declareV2Completion({
         identity: { kind: "user", subject: auth.callerUser.user.id },
         actorUserId: auth.callerUser.user.id,
         origin: "booking",
         originId: id,
-        finalAmountMinor,
-        currency: v2Contract.currency,
         note: reason,
       });
       if (declared.kind === "not_specialist") {
@@ -208,6 +225,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       if (declared.kind !== "declared" && declared.kind !== "already_declared") {
         return NextResponse.json({ error: "STATE_CONFLICT", message: "وضعیت رزرو اجازه ثبت پایان خدمت را نمی‌دهد" }, { status: 409 });
       }
+      try {
+        await notificationService.send({
+          userId: booking.userId,
+          actorUserId: auth.callerUser.user.id,
+          operation: "request_lifecycle",
+          type: "request",
+          title: "پایان خدمت اعلام شد",
+          body: "متخصص پایان خدمت این رزرو را اعلام کرد. در صورت نارضایتی می‌توانید از مسیر اختلاف و پشتیبانی پیگیری کنید.",
+          link: `/client/bookings`,
+        });
+      } catch { /* non-fatal */ }
       return NextResponse.json({
         success: true,
         data: {
@@ -216,6 +244,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           updatedAt: new Date().toISOString(),
           contractId: declared.contractId,
           amountVersionId: declared.versionId,
+          amountMinor: declared.amountMinor.toString(),
           commission: serializeV2CommissionOutcome(declared.commission),
         },
         message: result.message,
@@ -352,30 +381,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     } catch { /* pending rows remain for the next drain */ }
   }
 
-  // Marketplace v2: customer confirmation records satisfaction / closure on
-  // the declared amount and ensures the commission outcome settled at the
-  // specialist's declaration (idempotent, retryable).
-  let v2Commission: { status: string; invoiceKind?: string } | undefined;
-  if (txResult.updated.status === "customer_confirmed") {
-    const [v2Contract] = await db
-      .select({ id: serviceContracts.id, workflowVersion: serviceContracts.workflowVersion })
-      .from(serviceContracts)
-      .where(eq(serviceContracts.bookingId, id))
-      .limit(1);
-    if (v2Contract?.workflowVersion === "v2_direct") {
-      const finalized = await finalizeV2Completion(
-        { kind: "user", subject: auth.callerUser.user.id },
-        v2Contract.id,
-      );
-      v2Commission = finalized.kind === "finalized" || finalized.kind === "already_finalized"
-        ? { status: "issued", invoiceKind: finalized.invoice.kind }
-        : { status: finalized.kind };
-    }
-  }
-
   return NextResponse.json({
     success: true,
-    data: { ...txResult.updated, ...(v2Commission ? { commission: v2Commission } : {}) },
+    data: { ...txResult.updated },
     message: result.message,
   });
   });

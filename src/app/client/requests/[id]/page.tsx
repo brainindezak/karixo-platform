@@ -25,6 +25,7 @@ import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
+import { ReviewForm, ReviewSubmittedNotice, type SubmittedReview } from "@/components/reviews/ReviewForm";
 import { SentInvitationsPanel } from "@/components/requests/SentInvitationsPanel";
 import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
 
@@ -79,6 +80,7 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
   const [confirmModal, setConfirmModal] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [existingReview, setExistingReview] = useState<SubmittedReview | null>(null);
 
   const handleConfirmCompletion = async () => {
     setCompleting(true);
@@ -119,6 +121,16 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
       })
       .catch(() => showToast("error", "خطا در دریافت اطلاعات"))
       .finally(() => setLoading(false));
+
+    fetch(`/api/reviews?requestId=${encodeURIComponent(id)}`, { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.data) && data.data.length > 0) {
+          const r = data.data[0];
+          setExistingReview({ id: r.id, rating: r.rating, comment: r.comment, createdAt: r.createdAt });
+        }
+      })
+      .catch(() => undefined);
   }, [id]);
 
   const handleAcceptOffer = async () => {
@@ -283,7 +295,10 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           </div>
         )}
 
-        {request.contractId && <ContractAmountPanel contractId={request.contractId} currency={request.contractCurrency ?? "TOMAN"} participantRole="client" />}
+        {/* The versioned amount-agreement panel exists only for legacy v1
+            contracts. In v2 the amount was frozen at acceptance — there is
+            no amount to propose, approve or amend. */}
+        {request.contractId && request.workflowVersion !== "v2_direct" && <ContractAmountPanel contractId={request.contractId} currency={request.contractCurrency ?? "TOMAN"} participantRole="client" />}
 
         {request.contractId && <ContractCancellationPanel contractId={request.contractId} />}
 
@@ -369,14 +384,13 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           </div>
         )}
 
-        {/* Workflow Action Buttons */}
-        {request.status === "service_completed" && (
+        {/* Workflow Action Buttons — legacy v1_escrow only: the customer
+            confirms completion before settlement. */}
+        {request.status === "service_completed" && request.workflowVersion !== "v2_direct" && (
           <div className="surface-card p-6 text-center">
             <h3 className="mb-1 text-sm font-bold text-text">خدمات به پایان رسید</h3>
             <p className="mb-4 text-xs text-text-muted">
-              {request.workflowVersion === "v2_direct"
-                ? "در صورت رضایت از نتیجه کار، پایان آن را تایید نمایید تا پروژه نهایی شود و امکان ثبت امتیاز فراهم گردد."
-                : "در صورت رضایت کامل، پایان کار را تایید نمایید تا تسویه با متخصص انجام شود."}
+              در صورت رضایت کامل، پایان کار را تایید نمایید تا تسویه با متخصص انجام شود.
             </p>
             <div className="flex justify-center gap-2">
               <Button variant="success" size="sm" onClick={handleConfirmCompletion} loading={completing}>
@@ -389,6 +403,44 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
                 </Button>
               </Link>
             </div>
+          </div>
+        )}
+
+        {/* v2_direct: the specialist's declaration is final — there is NO
+            customer confirmation. The customer only reviews (below) or
+            disputes; neither re-opens the amount or the commission. */}
+        {request.status === "service_completed" && request.workflowVersion === "v2_direct" && (
+          <div className="surface-card p-6 text-center">
+            <h3 className="mb-1 text-sm font-bold text-text">پایان خدمت اعلام شد</h3>
+            <p className="mb-4 text-xs text-text-muted">
+              متخصص پایان خدمت را اعلام کرده است. نظر و امتیاز خود را در بخش زیر ثبت کنید؛ در صورت نارضایتی از مسیر اختلاف و پشتیبانی پیگیری کنید.
+            </p>
+            <div className="flex justify-center gap-2">
+              <Link href={`/client/requests/${request.id}/dispute`}>
+                <Button variant="danger" size="sm">
+                  ثبت اختلاف و شکایت
+                </Button>
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {/* Review & rating — directly on the project page, not dependent on
+            the notification link. v2 unlocks at the specialist's declaration
+            (service_completed); legacy unlocks at customer confirmation. */}
+        {((request.workflowVersion === "v2_direct" &&
+            ["service_completed", "customer_confirmed", "settled"].includes(request.status)) ||
+          ["customer_confirmed", "settled"].includes(request.status)) && (
+          <div className="surface-card p-6 sm:p-8">
+            {existingReview ? (
+              <ReviewSubmittedNotice review={existingReview} />
+            ) : (
+              <ReviewForm
+                requestId={request.id}
+                specialistName={request.selectedOffer?.specialistName}
+                onSubmitted={(r) => setExistingReview(r)}
+              />
+            )}
           </div>
         )}
       </div>
