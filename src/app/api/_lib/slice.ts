@@ -753,6 +753,20 @@ export async function fetchRequestsForCallerWithMeta(
   // gated by the contract's unlock rules anyway.
   const role = callerUser.user.role;
   const isStaff = ["admin", "super_admin", "support_agent", "financial_manager", "moderator"].includes(role);
+  // Workflow version per request (owner/staff surfaces only — the same
+  // exposure rule as contractId on the detail endpoint). The customer
+  // order lists classify finished vs active from it: v2_direct requests
+  // END at `service_completed`, legacy v1_escrow at `settled`.
+  const contractByRequest = new Map<string, { id: string; workflowVersion: string }>();
+  if (rows.length > 0) {
+    const contractRows = await db
+      .select({ id: serviceContracts.id, requestId: serviceContracts.requestId, workflowVersion: serviceContracts.workflowVersion })
+      .from(serviceContracts)
+      .where(inArray(serviceContracts.requestId, rows.map((r) => r.request.id)));
+    for (const c of contractRows) {
+      if (c.requestId) contractByRequest.set(c.requestId, { id: c.id, workflowVersion: c.workflowVersion });
+    }
+  }
   return { matchMode: "all" as const, requests: rows.map((row) => {
     const r = row.request;
     const revealIdentity = r.userId === callerUser.user.id || isStaff;
@@ -782,6 +796,9 @@ export async function fetchRequestsForCallerWithMeta(
       preferredDate: r.preferredDate?.toISOString(),
       selectedSpecialistId: r.selectedSpecialistId ?? undefined,
       selectedOfferId: r.selectedOfferId ?? undefined,
+      ...(revealIdentity && contractByRequest.has(r.id)
+        ? { contractId: contractByRequest.get(r.id)!.id, workflowVersion: contractByRequest.get(r.id)!.workflowVersion }
+        : {}),
     };
   }) };
 }

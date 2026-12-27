@@ -194,6 +194,9 @@ for (const [route, budget] of [
   const PUBLIC_OR_NO_STATE = new Set([
     "/auth/sessions#POST", // compatibility 405
     "/auth/super-admin/bootstrap#POST", // retired 410, no writes
+    // Mission 3 retired bank-card routes stay session-guarded 410 stubs
+    // (withCallerUser, like every specialist self API) — guard-classified,
+    // so they need no exception entry here.
     "/categories#GET", "/explore/categories#GET", "/explore/requests#GET",
     "/explore/requests/[id]#GET", "/explore/specialists#GET", "/explore/specialists/[id]#GET",
     "/catalog/active#GET", // public read-only active catalog — same data the public services directory renders; no PII, no admin justifications

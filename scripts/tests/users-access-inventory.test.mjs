@@ -65,7 +65,13 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // inside the super_admin + step-up + typed-confirmation scope; the
     // pipeline itself re-reads under the admin RLS identity. No wildcard,
     // no new public or pre-auth surface.
-    from: 47, innerJoin: 15, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // Mission 3 (earnings relabel): the owner-only commission-invoices GET
+    // adds two leftJoins to users to render each invoice's / redemption's
+    // customer display name next to the contract request title — scoped by
+    // the session specialist's own profile id (auth.callerUser.user.id),
+    // explicit firstName/lastName projections, no wildcard, no phone, no
+    // public or pre-auth surface.
+    from: 47, innerJoin: 15, leftJoin: 25, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

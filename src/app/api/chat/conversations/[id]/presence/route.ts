@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { CHAT_PRIVATE, chatBlockExists, chatError, chatMembership, chatNotFound, isChatId, lockChatPair, readChatJson, withChatCaller } from "../../../../_lib/chat-access";
-import { chatParticipantStateEnabled } from "../../../../_lib/chat-personal";
+import { chatPresenceStoreReady } from "../../../../_lib/chat-personal";
 import { getSessionToken, hashToken } from "../../../../_lib/session-manager";
 import { enforceRateLimit } from "../../../../_lib/rate-limit";
 
@@ -10,7 +10,7 @@ import { enforceRateLimit } from "../../../../_lib/rate-limit";
 // session. PostgreSQL coordinates leases across app replicas; no sticky session.
 export async function POST(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   return withChatCaller(req, async (auth) => {
-  if (!chatParticipantStateEnabled()) return chatError(503, "PRESENCE_DISABLED");
+  if (!(await chatPresenceStoreReady())) return chatError(503, "PRESENCE_DISABLED");
   const { id } = await context.params;
   if (!isChatId(id)) return chatNotFound();
   const body = await readChatJson(req);

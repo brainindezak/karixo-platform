@@ -442,7 +442,6 @@ function testF1CrossServiceSlip() {
     qualificationsByService: { [LOW_ID]: { status: "approved", path: "auto" } },
     riskByServiceId: { [LOW_ID]: getServiceRiskProfile("home-cleaning")! },
     serviceCategoriesByService: { [LOW_ID]: "appointment" },
-    approvedBankCards: 1,
     bookingDisabledBySystem: false,
     flags: {},
   };

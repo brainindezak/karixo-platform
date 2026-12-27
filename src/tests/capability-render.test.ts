@@ -98,7 +98,6 @@ function fullCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext 
       [APPOINTMENT_ID]: "appointment",
       [PROJECT_ID]: "project",
     },
-    approvedBankCards: 1,
     bookingDisabledBySystem: false,
     flags: {},
     ...overrides,
@@ -120,7 +119,6 @@ function newCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext {
     claimedServiceIds: [],
     qualificationsByService: {},
     serviceCategoriesByService: {},
-    approvedBankCards: 0,
     ...overrides,
   });
 }
@@ -161,7 +159,6 @@ function buildPayload(ctx: CapabilityContext) {
       trustScore: Math.round(ctx.trustScore),
       profileCompletion: Math.round(ctx.profileCompletion),
       claimedServices: ctx.claimedServiceIds.length,
-      approvedBankCards: ctx.approvedBankCards,
     },
     presentation: { "feature.central_dashboard": true },
   };
@@ -389,7 +386,11 @@ console.log(`   fixtures: appointment=${APPOINTMENT_ID} project=${PROJECT_ID}`);
   const blocked = render(fullCtx({ accountBlocked: true }));
   check("4a. a blocked account renders ACCOUNT_BLOCKED locks, not enabled modules",
     blocked.payload.capabilities.filter((c) => c.code === "ACCOUNT_BLOCKED").length > 0 &&
-    !blocked.html.includes(attr("payout", "enabled")),
+    // `offers` is a gated (non-baseline) module: blocked ⇒ ACCOUNT_BLOCKED
+    // lock, never an enabled card. (The retired `payout` module used to
+    // carry this assertion; baseline modules like `wallet` stay enabled
+    // by design — see step 4 of the resolver and check 4f.)
+    !blocked.html.includes(attr("offers", "enabled")),
     blocked.payload.capabilities.filter((c) => c.code === "ACCOUNT_BLOCKED").map((c) => c.key));
   check("4b. a blocked account's locks still explain themselves",
     blocked.payload.capabilities
@@ -406,17 +407,15 @@ console.log(`   fixtures: appointment=${APPOINTMENT_ID} project=${PROJECT_ID}`);
     !CAPABILITY_MODULES.some((m) => asClient.html.includes(`data-capability="${m.key}"`)),
     [...moduleCapabilityKeys()].filter((k) => asClient.html.includes(`data-capability="${k}"`)));
 
-  // A payout lock without an approved bank card must route to the card page,
-  // never to a generic error — that is the difference between a ladder and a wall.
-  const noCard = render(fullCtx({ approvedBankCards: 0 }));
-  check("4e. payout without an approved card locks on BANK_CARD_REQUIRED",
-    noCard.caps["payout"].status === "locked" &&
-    noCard.caps["payout"].code === "BANK_CARD_REQUIRED", noCard.caps["payout"].code);
-  check("4f. and deep-links to the bank-cards page",
-    noCard.caps["payout"].nextAction?.href === "/specialist/bank-cards",
-    noCard.caps["payout"].nextAction);
-  check("4g. that link is actually present in the rendered DOM",
-    noCard.html.includes("/specialist/bank-cards"));
+  // Bank cards retired with the direct-payment model: no capability may
+  // reference the retired page or lock on a bank-card requirement.
+  const plain = render(fullCtx({}));
+  check("4e. no capability references the retired bank-cards page",
+    !plain.html.includes("/specialist/bank-cards") &&
+    CAPABILITY_KEYS.every((k) => k !== ("payout" as never)),
+    plain.payload.capabilities.map((c) => c.key).filter((k) => k === ("payout" as never)));
+  check("4f. the earnings (wallet) module renders enabled with no bank card on file",
+    plain.caps["wallet"].status === "enabled");
 
   // System-level booking disable must show, not silently vanish.
   const disabled = render(fullCtx({ bookingDisabledBySystem: true }));

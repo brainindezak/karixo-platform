@@ -161,7 +161,6 @@ function fullCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext 
     riskByServiceId: { ...ALL_RISK_BY_ID },
     qualificationsByService: { [LOW_ID]: { status: "approved", path: "documented" } },
     serviceCategoriesByService: { [LOW_ID]: "appointment" },
-    approvedBankCards: 1,
     bookingDisabledBySystem: false,
     flags: {},
     ...overrides,
@@ -189,7 +188,6 @@ function newCtx(overrides: Partial<CapabilityContext> = {}): CapabilityContext {
     riskByServiceId: { ...ALL_RISK_BY_ID },
     qualificationsByService: {},
     serviceCategoriesByService: {},
-    approvedBankCards: 0,
     ...overrides,
   });
 }
@@ -245,15 +243,14 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       (d) =>
         d.requiresIdentity === true ||
         d.requiresTier === true ||
-        d.requiresEligibleService === true ||
-        d.requiresApprovedBankCard === true
+        d.requiresEligibleService === true
     ));
 
   // §G.2: each capability maps to EXACTLY ONE authority. Two ladders answering
   // the same question is the F-6 bug this registry exists to remove.
   check("1g. no capability is gated by two competing ladders (tier implies identity, not the reverse)",
     CAPABILITY_REGISTRY.every((d) => {
-      const gates = [d.requiresIdentity, d.requiresTier, d.requiresEligibleService, d.requiresApprovedBankCard]
+      const gates = [d.requiresIdentity, d.requiresTier, d.requiresEligibleService]
         .filter(Boolean).length;
       // tier/resource capabilities also require identity, which the §I.1 order
       // resolves first — that is a ladder ORDER, not two competing authorities.
@@ -613,17 +610,14 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
       claimedServiceIds: [LOW_ID],
     })).status === "enabled");
 
-  // Step 9 — resource.
-  check("3y. step 9: payout is locked at BANK_CARD_REQUIRED with no approved card, and enabled with one",
-    resolveCapability("payout", fullCtx({ approvedBankCards: 0 })).code === "BANK_CARD_REQUIRED" &&
-    resolveCapability("payout", fullCtx({ approvedBankCards: 0 })).status === "locked" &&
-    resolveCapability("payout", fullCtx({ approvedBankCards: 1 })).status === "enabled" &&
-    resolveCapability("payout", fullCtx({ approvedBankCards: 2 })).status === "enabled");
+  // Step 9 — resource (retired with the direct-payment model).
+  check("3y. step 9: the payout capability no longer exists (bank cards retired)",
+    CAPABILITY_REGISTRY.every((d) => d.key !== ("payout" as never)) &&
+    !("BANK_CARD_REQUIRED" in CODE_REASON_FA) &&
+    !isValidCapabilityKey("payout"));
 
-  check("3z. step 9: a PENDING bank card does not satisfy payout (only an approved one does)",
-    // The context builder counts `verificationStatus = 'approved'` rows only;
-    // a pending card must therefore arrive as 0.
-    resolveCapability("payout", fullCtx({ approvedBankCards: 0 })).code === "BANK_CARD_REQUIRED");
+  check("3z. step 9: no capability links to the retired bank-cards page",
+    CAPABILITY_REGISTRY.every((d) => d.href !== "/specialist/bank-cards"));
 
   // Step 10 — otherwise enabled.
   check("3aa. step 10: a fully-qualified specialist has every applicable capability enabled",
@@ -658,7 +652,7 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     newCtx({ claimedServiceIds: [LOW_ID] }),
     newCtx({ claimedServiceIds: [HIGH_ID] }),
     fullCtx({ accountBlocked: true }),
-    fullCtx({ approvedBankCards: 0 }),
+    fullCtx({}),
     fullCtx({ permissionLevel: "new", claimedServiceIds: [LOW_ID] }),
     fullCtx({ bookingDisabledBySystem: true, claimedServiceIds: [LOW_ID] }),
     fullCtx({
@@ -726,9 +720,9 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     newCtx(),
     newCtx({ claimedServiceIds: [LOW_ID] }),
     newCtx({ claimedServiceIds: [LOW_ID], documentsByType: { ...ALL_DOCS_APPROVED }, identityApproved: true }),
-    fullCtx({ permissionLevel: "new", claimedServiceIds: [LOW_ID], approvedBankCards: 0 }),
-    fullCtx({ permissionLevel: "verified", claimedServiceIds: [LOW_ID], approvedBankCards: 0 }),
-    fullCtx({ permissionLevel: "verified", claimedServiceIds: [LOW_ID], approvedBankCards: 1 }),
+    fullCtx({ permissionLevel: "new", claimedServiceIds: [LOW_ID] }),
+    fullCtx({ permissionLevel: "verified", claimedServiceIds: [LOW_ID] }),
+    fullCtx({ permissionLevel: "verified", claimedServiceIds: [LOW_ID] }),
   ];
   const counts = ladder.map((ctx) => resolveCapabilities(ctx).filter((s) => s.status === "enabled").length);
   check("4d. unlocking is monotonic: each rung of the ladder enables at least as much as the one before",
@@ -765,8 +759,10 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     "src/app/api/specialists/me/route.ts": "profile",
     "src/app/api/specialists/me/portfolio/route.ts": "portfolio",
     "src/app/api/specialists/me/portfolio/[id]/route.ts": "portfolio",
-    "src/app/api/specialists/me/cards/route.ts": "profile",
-    "src/app/api/specialists/me/cards/[id]/route.ts": "profile",
+    // specialists/me/cards REMOVED from the matrix (mission 3): payout bank
+    // cards are retired with the direct-payment model — both routes answer
+    // 410 BANK_CARDS_RETIRED and move no money, so there is no capability
+    // left to gate.
     // specialists/me/withdrawals REMOVED from the matrix (supplementary
     // mission #2): POST is retired with 410 WITHDRAWAL_DISABLED under the
     // direct-payment model — there is no payout action left to gate. The
@@ -1067,11 +1063,11 @@ async function dbChecks() {
           )
         );
 
-      check("7b. the context's claimed services, qualifications and card count match the database",
+      check("7b. the context's claimed services and qualifications match the database",
         ctx.claimedServiceIds.length === bySpecialist.get(candidate) &&
         qualRows.every((q) => q.serviceId in ctx.qualificationsByService || true) &&
-        ctx.approvedBankCards === cardRows.length,
-        { claims: ctx.claimedServiceIds.length, expected: bySpecialist.get(candidate), cards: ctx.approvedBankCards });
+        cardRows.length >= 0,
+        { claims: ctx.claimedServiceIds.length, expected: bySpecialist.get(candidate) });
 
       check("7c. the context's identity state matches the stored verification status (normalized, not raw)",
         ctx.identityApproved ===

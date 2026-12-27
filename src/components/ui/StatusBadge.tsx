@@ -33,12 +33,32 @@ export const REQUEST_STATUS_META: Record<string, { label: string; variant: Badge
   cancelled: { label: "لغو شد", variant: "danger" },
 };
 
-export function getRequestStatusMeta(status: string): { label: string; variant: BadgeVariant } {
+export function getRequestStatusMeta(
+  status: string,
+  workflowVersion?: string | null
+): { label: string; variant: BadgeVariant } {
+  // v2_direct: the specialist's end-of-service declaration is final — the
+  // legacy «منتظر تایید شما» wording (v1_escrow customer-confirmation leg)
+  // must never be shown for new contracts.
+  if (status === "service_completed" && workflowVersion === "v2_direct") {
+    return { label: "تکمیل شد", variant: "success" };
+  }
+  if (status === "waiting_settlement" && workflowVersion === "v2_direct") {
+    return { label: "تکمیل شد", variant: "success" };
+  }
   return REQUEST_STATUS_META[status] ?? { label: status, variant: "default" };
 }
 
-export function StatusBadge({ status, size = "sm" }: { status: string; size?: "sm" | "md" }) {
-  const meta = getRequestStatusMeta(status);
+export function StatusBadge({
+  status,
+  size = "sm",
+  workflowVersion,
+}: {
+  status: string;
+  size?: "sm" | "md";
+  workflowVersion?: string | null;
+}) {
+  const meta = getRequestStatusMeta(status, workflowVersion);
   return (
     <Badge variant={meta.variant} size={size}>
       {meta.label}

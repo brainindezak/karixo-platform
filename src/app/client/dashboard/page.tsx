@@ -53,7 +53,7 @@ export default function ClientDashboard() {
     void requestsQuery.refetch();
   };
 
-  const openRequests = requests.filter((r) => isCustomerRequestOpen(r.status));
+  const openRequests = requests.filter((r) => isCustomerRequestOpen(r.status, r.workflowVersion));
   const attentionItems = openRequests
     .map((r) => ({ request: r, next: getCustomerRequestNextAction(r.status, r.id, r.workflowVersion) }))
     .filter((item) => item.next?.attention)
@@ -147,6 +147,7 @@ export default function ClientDashboard() {
                     href={next.href}
                     title={req.title}
                     status={req.status}
+                    workflowVersion={req.workflowVersion}
                     isUrgent={req.isUrgent}
                     highlight
                     onClick={playClickTick}
@@ -210,6 +211,7 @@ export default function ClientDashboard() {
                     title={req.title}
                     categoryName={req.categoryName}
                     status={req.status}
+                    workflowVersion={req.workflowVersion}
                     isUrgent={req.isUrgent}
                     offerCount={req.offerCount}
                     createdAt={req.createdAt}

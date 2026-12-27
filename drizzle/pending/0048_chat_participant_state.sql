@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS public.chat_participant_state (
   archived boolean NOT NULL DEFAULT false,
   hidden_through timestamptz,
   share_presence boolean NOT NULL DEFAULT false,
+  removed_at timestamptz,
   PRIMARY KEY (conversation_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_chat_state_user ON public.chat_participant_state(user_id);

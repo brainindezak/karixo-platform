@@ -31,6 +31,7 @@ import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
+import { classifySpecialistRequestOrder } from "@/core/orders/orderClassification";
 
 interface Project {
   id: string;
@@ -183,12 +184,11 @@ export default function SpecialistProjectsPage() {
     };
   }, []);
 
-  const finishedStatuses = ["settled", "cancelled", "disputed"];
-  // v2_direct ends at the specialist's declaration — no customer step follows.
+  // Shared workflow-aware classification (core/orders/orderClassification):
+  // v2_direct ends at the specialist's declaration — no customer step
+  // follows — while legacy v1_escrow stays active until settlement.
   const isFinishedProject = (p: Project) =>
-    (p.requestStatus != null && finishedStatuses.includes(p.requestStatus)) ||
-    (p.workflowVersion === "v2_direct" &&
-      (p.requestStatus === "service_completed" || p.requestStatus === "customer_confirmed"));
+    classifySpecialistRequestOrder(p.requestStatus, p.workflowVersion) !== "active";
   const filtered =
     activeTab === "all"
       ? projects
@@ -322,7 +322,10 @@ export default function SpecialistProjectsPage() {
 
   const stats = {
     total: projects.length,
-    active: projects.filter((p) => !p.requestStatus || !finishedStatuses.includes(p.requestStatus)).length,
+    // Same workflow-aware classification as the tab filter — the stat card
+    // and the list must never disagree about what «فعال» means.
+    active: projects.filter((p) => !isFinishedProject(p)).length,
+    finished: projects.filter((p) => isFinishedProject(p)).length,
     awaitingPayment: projects.filter((p) => ["specialist_selected", "waiting_payment"].includes(p.requestStatus ?? "")).length,
     inProgress: projects.filter((p) => ["payment_confirmed", "contact_unlocked", "service_started"].includes(p.requestStatus ?? "")).length,
   };
@@ -352,9 +355,9 @@ export default function SpecialistProjectsPage() {
         {/* Tabs */}
         <div className="flex gap-2">
           {[
-            { id: "active", label: "پروژه‌های فعال" },
-            { id: "finished", label: "پروژه‌های پایان‌یافته" },
-            { id: "all", label: "همه پروژه‌ها" },
+            { id: "active", label: `پروژه‌های فعال (${stats.active.toLocaleString("fa-IR")})` },
+            { id: "finished", label: `پروژه‌های پایان‌یافته (${stats.finished.toLocaleString("fa-IR")})` },
+            { id: "all", label: `همه پروژه‌ها (${stats.total.toLocaleString("fa-IR")})` },
           ].map((tab) => (
             <button
               key={tab.id}

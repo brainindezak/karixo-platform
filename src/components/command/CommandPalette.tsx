@@ -39,7 +39,7 @@ const COMMANDS: Command[] = [
   { id: "client-dash", label: "میز کار کارفرما", href: "/client/dashboard", icon: <LayoutDashboard size={16} className="text-blue-400" />, keywords: ["مشتری", "کارفرما", "داشبورد"] },
   { id: "specialist-opps", label: "فرصت‌های شغلی متخصصان", href: "/specialist/opportunities", icon: <Briefcase size={16} className="text-amber-400" />, keywords: ["شغل", "فرصت", "آفر"] },
   { id: "specialist-dash", label: "میز کار متخصصان", href: "/specialist/dashboard", icon: <LayoutDashboard size={16} className="text-emerald-400" />, keywords: ["متخصص", "داشبورد متخصص"] },
-  { id: "specialist-earnings", label: "تراکنش‌ها و تسویه درآمد", href: "/specialist/earnings", icon: <CreditCard size={16} className="text-emerald-400" />, keywords: ["تسویه", "درآمد", "تراکنش"] },
+  { id: "specialist-earnings", label: "کمیسیون‌ها و صورتحساب‌ها", href: "/specialist/earnings", icon: <CreditCard size={16} className="text-emerald-400" />, keywords: ["کمیسیون", "صورتحساب", "پرداخت کمیسیون"] },
   { id: "escrow-terms", label: "قوانین پرداخت محافظت‌شده", href: "/terms#payments", icon: <ShieldCheck size={16} className="text-emerald-400" />, keywords: ["پرداخت", "امنیت", "تضمین"] },
   { id: "admin-agent", label: "مرکز پایش ایجنت هوشمند (مدیریت)", href: "/admin/agent", icon: <Bot size={16} className="text-cyan-400" />, keywords: ["ایجنت ادمین", "لاگ ai", "پایش"] },
   { id: "admin-dash", label: "پنل مدیریت سیستم", href: "/admin/dashboard", icon: <Settings size={16} className="text-zinc-400" />, keywords: ["مدیریت", "ادمین", "پنل"] },

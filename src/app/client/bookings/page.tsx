@@ -16,10 +16,11 @@ import { playClickTick } from "@/core/sound/soundEngine";
 import { Tabs } from "@/components/ui/Tabs";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
+import { classifyBookingOrder } from "@/core/orders/orderClassification";
 
-// Finished booking states (both workflow versions): completed/cancelled
-// orders leave the ACTIVE list and stay reachable as history.
-const FINISHED_BOOKING_STATUSES = new Set(["completed", "cancelled", "customer_confirmed", "waiting_settlement", "settled"]);
+// Booking buckets come from the shared classifier
+// (core/orders/orderClassification): finished orders leave the ACTIVE list
+// and stay reachable as history.
 
 interface Booking {
   id: string;
@@ -85,9 +86,10 @@ export default function ClientBookingsPage() {
   };
 
   const filteredBookings = bookings.filter((b) => {
-    if (activeTab === "active") return !FINISHED_BOOKING_STATUSES.has(b.status);
-    if (activeTab === "finished") return FINISHED_BOOKING_STATUSES.has(b.status) && b.status !== "cancelled";
-    if (activeTab === "cancelled") return b.status === "cancelled";
+    const bucket = classifyBookingOrder(b.status, b.contractWorkflowVersion);
+    if (activeTab === "active") return bucket === "active" || bucket === "disputed";
+    if (activeTab === "finished") return bucket === "completed";
+    if (activeTab === "cancelled") return bucket === "cancelled";
     return true;
   });
 
@@ -119,7 +121,7 @@ export default function ClientBookingsPage() {
         ) : (
           <div className="space-y-3">
             {filteredBookings.map((b) => {
-              const meta = b.contractWorkflowVersion === "v2_direct" && b.status === "completed"
+              const meta = b.contractWorkflowVersion === "v2_direct" && (b.status === "completed" || b.status === "waiting_confirmation")
                 ? { label: "پایان خدمت اعلام شد", variant: "success" as const }
                 : statusMap[b.status] || { label: b.status, variant: "default" as const };
               return (

@@ -23,8 +23,10 @@ import {
   Copy,
   ShieldCheck,
   CreditCard,
+  Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { KarixoBrandLink } from "@/components/ui/KarixoLogo";
 import { Modal } from "@/components/ui/Modal";
 import { showToast } from "@/components/ui/Toast";
@@ -74,6 +76,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
   const [archived, setArchived] = useState(false);
   const [presenceRevision, setPresenceRevision] = useState(0);
   const [personalBusy, setPersonalBusy] = useState(false);
+  const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
   const router = useRouter();
   const [inChatSearch, setInChatSearch] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -130,6 +133,13 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
       if (action === "share-presence") setPresenceRevision((revision) => revision + 1);
       if (action === "archive") { setArchived(true); }
       if (action === "restore") { setArchived(false); }
+      if (action === "remove") {
+        // «حذف این گفتگو»: hidden from MY lists only (server-side, survives
+        // refresh/re-login). Leave the thread view immediately.
+        showToast("success", "این گفتگو از فهرست شما حذف شد");
+        router.replace("/chat");
+        return;
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.conversations.messages(activeId, userId) }),
@@ -598,6 +608,15 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                               onClick={() => void personalAction("share-presence", { enabled: !presence.info.sharing })}>
                               {presence.info.sharing ? "توقف اشتراک حضور من" : "اشتراک حضور در این گفتگو"}
                             </Button>}
+                            <button
+                              type="button"
+                              disabled={personalBusy}
+                              onClick={() => { setMenuOpen(false); setRemoveConfirmOpen(true); }}
+                              className="flex w-full items-center gap-2 px-2 py-2 text-xs font-bold text-danger transition-colors hover:bg-danger/10 disabled:opacity-50"
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                              حذف این گفتگو
+                            </button>
                           </div>}
                           <button
                             onClick={() => {
@@ -844,6 +863,21 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
           </div>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={removeConfirmOpen}
+        onClose={() => setRemoveConfirmOpen(false)}
+        onConfirm={() => {
+          setRemoveConfirmOpen(false);
+          void personalAction("remove");
+        }}
+        title="حذف این گفتگو"
+        description="این گفتگو فقط از فهرست شما حذف می‌شود و برای طرف مقابل باقی می‌ماند. سوابق پیام‌ها و قرارداد در پلتفرم محفوظ است. اگر طرف مقابل پیام جدیدی بفرستد، گفتگو دوباره در فهرست شما نمایش داده می‌شود."
+        confirmText="حذف کن"
+        cancelText="انصراف"
+        variant="danger"
+        loading={personalBusy}
+      />
 
     </div>
   );

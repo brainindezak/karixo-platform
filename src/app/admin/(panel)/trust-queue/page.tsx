@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { CardSkeleton } from "@/components/ui/Skeleton";
+import { StaffPage } from "@/components/layout/StaffPage";
+import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
+import { CheckCircle, ListChecks, XCircle } from "lucide-react";
 
 interface QueueItem {
   id: string;
@@ -90,53 +95,64 @@ export default function AdminTrustQueuePage() {
   };
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 space-y-5" dir="rtl">
-      <div>
-        <h1 className="text-lg font-black">صف بررسی مدارک اعتماد</h1>
-        <p className="text-xs leading-relaxed text-zinc-400 mt-1">
+    <StaffPage title="صف بررسی اعتماد" maxWidth="4xl">
+      <div className="space-y-5">
+        <p className="rounded-2xl border border-border bg-surface p-4 text-xs leading-6 text-text-secondary">
           فقط شواهد آپلودیِ نیازمند بررسی انسانی اینجاست: عکس پروفایل، عکس پرسنلی خصوصی، نمونه‌کار و مدارک.
           استعلام‌های خودکار هویت (شاهکار و اطلاعات هویتی) وارد این صف نمی‌شوند و خودکار اعمال می‌شوند.
+          عکس پرسنلی خصوصی هرگز در سایت منتشر نمی‌شود؛ نتیجه هر بررسی به متخصص اطلاع داده می‌شود.
         </p>
+        {error && <p className="rounded-2xl border border-danger/30 bg-danger/10 px-4 py-3 text-xs text-danger">{error}</p>}
+        {loading ? (
+          <div className="space-y-3">
+            <CardSkeleton />
+            <CardSkeleton />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="surface-card">
+            <EmptyState icon={<ListChecks size={32} />} title="صف بررسی خالی است" description="مورد آپلودشده‌ای در انتظار تصمیم انسانی وجود ندارد." />
+          </div>
+        ) : (
+          <ul className="space-y-3">
+            {items.map((item) => (
+              <li key={`${item.kind}:${item.id}`} className="surface-card surface-card-hover p-4 space-y-3">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Badge variant={item.kind === "personal_photo" ? "warning" : "info"} size="sm">{KIND_LABEL_FA[item.kind]}</Badge>
+                    <span className="text-xs font-bold text-text">{item.specialistName}</span>
+                    {item.title && <span className="text-[11px] text-text-muted">«{item.title}»</span>}
+                    {item.documentType && <span className="text-[11px] text-text-muted">{DOCUMENT_LABEL_FA[item.documentType as keyof typeof DOCUMENT_LABEL_FA] ?? item.documentType}</span>}
+                  </div>
+                  <span className="text-[10px] text-text-faint">{new Date(item.submittedAt).toLocaleDateString("fa-IR")}</span>
+                </div>
+                {item.fileUrl && (
+                  <div className="max-w-sm rounded-2xl border border-border bg-surface-muted p-2">
+                    {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- error hide for unreadable previews */}
+                    <img src={item.fileUrl} alt={KIND_LABEL_FA[item.kind]} className="max-h-56 w-full rounded-lg object-contain" loading="lazy" onError={(e) => { e.currentTarget.closest("div")?.remove(); }} />
+                  </div>
+                )}
+                <div className="flex gap-2 flex-wrap items-center">
+                  <input
+                    aria-label="دلیل بررسی"
+                    value={notes[item.id] ?? ""}
+                    onChange={(e) => setNotes((n) => ({ ...n, [item.id]: e.target.value }))}
+                    placeholder="دلیل (برای رد الزامی است و به متخصص نمایش داده می‌شود)"
+                    className="flex-1 min-w-52 rounded-xl border border-border bg-surface-muted px-3 py-2 text-xs text-text outline-none placeholder:text-text-faint focus:border-accent"
+                  />
+                  <Button size="sm" variant="success" onClick={() => void review(item, "approve")} loading={busyId === item.id}>
+                    <CheckCircle size={13} className="ml-1" />
+                    تایید
+                  </Button>
+                  <Button size="sm" variant="danger" onClick={() => void review(item, "reject")} loading={busyId === item.id}>
+                    <XCircle size={13} className="ml-1" />
+                    رد با دلیل
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
-      {error && <p className="rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">{error}</p>}
-      {loading ? (
-        <p className="text-xs text-zinc-400">در حال دریافت صف بررسی…</p>
-      ) : items.length === 0 ? (
-        <p className="text-xs text-zinc-400">صف بررسی خالی است.</p>
-      ) : (
-        <ul className="space-y-3">
-          {items.map((item) => (
-            <li key={`${item.kind}:${item.id}`} className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <Badge variant="info" size="sm">{KIND_LABEL_FA[item.kind]}</Badge>
-                  <span className="text-xs font-bold">{item.specialistName}</span>
-                  {item.title && <span className="text-[11px] text-zinc-400">«{item.title}»</span>}
-                  {item.documentType && <span className="text-[11px] text-zinc-400">{item.documentType}</span>}
-                </div>
-                <span className="text-[10px] text-zinc-500">{new Date(item.submittedAt).toLocaleDateString("fa-IR")}</span>
-              </div>
-              {item.fileUrl && (
-                <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-2 max-w-sm">
-                  {/* eslint-disable-next-line @next/next/no-img-element, jsx-a11y/no-noninteractive-element-interactions -- error hide for unreadable previews */}
-                  <img src={item.fileUrl} alt={KIND_LABEL_FA[item.kind]} className="max-h-56 w-full rounded-lg object-contain" loading="lazy" onError={(e) => { e.currentTarget.closest("div")?.remove(); }} />
-                </div>
-              )}
-              <div className="flex gap-2 flex-wrap items-center">
-                <input
-                  aria-label="دلیل بررسی"
-                  value={notes[item.id] ?? ""}
-                  onChange={(e) => setNotes((n) => ({ ...n, [item.id]: e.target.value }))}
-                  placeholder="دلیل (برای رد الزامی است)"
-                  className="flex-1 min-w-52 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs outline-none focus:border-blue-500"
-                />
-                <Button size="sm" onClick={() => void review(item, "approve")} loading={busyId === item.id}>تایید</Button>
-                <Button size="sm" variant="danger" onClick={() => void review(item, "reject")} loading={busyId === item.id}>رد با دلیل</Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+    </StaffPage>
   );
 }

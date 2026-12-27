@@ -117,7 +117,6 @@ export async function GET(req: NextRequest) {
         trustScore: Math.round(capabilityContext.trustScore),
         profileCompletion: Math.round(capabilityContext.profileCompletion),
         claimedServices: capabilityContext.claimedServiceIds.length,
-        approvedBankCards: capabilityContext.approvedBankCards,
       },
       presentation,
     },

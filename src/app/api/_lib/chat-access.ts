@@ -5,6 +5,7 @@ import { conversations, specialistProfiles, userBlocks } from "@/db/schema";
 import { allowsBrowserMutation } from "./request-origin";
 import { requireCallerUser } from "./slice";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
+import { chatPrivacyFiltersEnabled } from "./chat-personal";
 
 export type ChatTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type ChatCaller = { id: string; role: string };
@@ -47,6 +48,23 @@ export async function chatMembership(id: string, caller: ChatCaller, connection:
     .where(and(eq(conversations.id, id), or(eq(conversations.customerId, caller.id),
       caller.role === "specialist" ? eq(specialistProfiles.userId, caller.id) : undefined))).limit(1);
   if (!row) return null;
+  // Per-user removal (0142): a participant who deleted this conversation
+  // gets the same 404 as a non-participant — list, detail, sends and
+  // personal actions all disappear for them. Staff/support readers do not
+  // use this membership path, so their audited access is unaffected. The
+  // probe fails closed only when the store reports itself installed; a
+  // missing table keeps legacy behavior.
+  try {
+    if (await chatPrivacyFiltersEnabled(connection)) {
+      const [state] = (await connection.execute(sql<{ removedAt: string | null }>`
+        select removed_at as "removedAt" from public.chat_participant_state
+        where conversation_id = ${id} and user_id = ${caller.id}`)).rows;
+      if (state?.removedAt) return null;
+    }
+  } catch {
+    // Privacy-store probe unavailable: fall through to the membership row
+    // (the list/detail filters apply the same rule when the store is up).
+  }
   return { ...row, counterpart: row.conversation.customerId === caller.id ? row.specialistUserId : row.conversation.customerId };
 }
 

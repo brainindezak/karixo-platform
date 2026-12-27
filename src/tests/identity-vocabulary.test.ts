@@ -114,12 +114,10 @@ function walkTs(dir: string, out: string[] = []): string[] {
  * different vocabulary.
  */
 const RAW_COMPARE_ALLOWLIST: Record<string, string> = {
-  // `specialist_bank_cards.verification_status` — a BANK CARD's review state,
-  // an entirely different column with a different lifecycle. Not identity.
-  "src/app/specialist/bank-cards/page.tsx": "bank-card status",
   // earnings/page.tsx exemption removed (supplementary mission #2): the
   // withdrawal UI and its bank-card fetch are gone with direct payment, so
-  // the page no longer compares any bank-card status.
+  // the page no longer compares any bank-card status. The specialist
+  // bank-cards page itself was retired in mission 3 (direct-payment model).
 };
 
 /**

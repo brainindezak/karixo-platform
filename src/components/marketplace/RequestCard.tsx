@@ -18,6 +18,7 @@ interface RequestCardProps {
   description?: string | null;
   categoryName?: string | null;
   status?: string;
+  workflowVersion?: string | null;
   isUrgent?: boolean;
   offerCount?: number;
   createdAt?: string;
@@ -35,6 +36,7 @@ export function RequestCard({
   description,
   categoryName,
   status,
+  workflowVersion,
   isUrgent,
   offerCount,
   createdAt,
@@ -73,7 +75,7 @@ export function RequestCard({
                 {categoryName}
               </Badge>
             )}
-            {status && <StatusBadge status={status} />}
+            {status && <StatusBadge status={status} workflowVersion={workflowVersion} />}
             {location && (
               <span className="inline-flex items-center gap-1">
                 <MapPin size={12} aria-hidden="true" />

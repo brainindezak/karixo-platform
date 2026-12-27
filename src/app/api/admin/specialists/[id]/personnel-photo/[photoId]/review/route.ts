@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { specialistPersonnelPhotos, specialistProfiles, storedFiles, users } from "@/db/schema";
 import { accessUrlForFile } from "@/app/api/_lib/files";
-import { recomputeProfessionalTrustForOwner, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
+import { recomputeProfessionalTrustForOwner, notifyTrustApproval, notifyTrustRejection, specialistOwnerUserId } from "@/core/trust/professionalTrust";
 import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { readChatJson } from "@/app/api/_lib/chat-access";
 import { logActivity } from "@/app/api/_lib/activity";
@@ -76,16 +76,28 @@ export async function POST(
       });
       if ("response" in result) return result.response;
       // Trust side-effects after commit: recompute score/tags, resolve the
-      // matching suggestion, and (on rejection) send a correction notice.
-      if (action === "reject") {
+      // matching suggestion, and notify the decision either way (approval
+      // confirmation or rejection with correction guidance).
+      {
         const ownerId = await specialistOwnerUserId(specialistId).catch(() => null);
-        if (ownerId) {
+        if (ownerId && action === "reject") {
           await notifyTrustRejection({
             userId: ownerId,
             kind: result.photoKind === "profile" ? "profile_photo" : "personal_photo",
             entityId: result.id,
             titleFa: result.photoKind === "profile" ? "عکس پروفایل نیاز به اصلاح دارد" : "عکس پرسنلی نیاز به اصلاح دارد",
             bodyFa: `دلیل بررسی: ${note} — عکس تازه بفرستید؛ فعالیت شما همچنان آزاد است.`,
+            link: "/specialist/trust#photos",
+          });
+        } else if (ownerId && action === "approve") {
+          await notifyTrustApproval({
+            userId: ownerId,
+            kind: result.photoKind === "profile" ? "profile_photo" : "personal_photo",
+            entityId: result.id,
+            titleFa: result.photoKind === "profile" ? "عکس پروفایل تایید شد" : "عکس پرسنلی تایید شد",
+            bodyFa: result.photoKind === "profile"
+              ? "عکس پروفایل جدید شما تایید و در سایت منتشر شد."
+              : "عکس پرسنلی شما تایید شد؛ این عکس خصوصی می‌ماند و در سایت منتشر نمی‌شود.",
             link: "/specialist/trust#photos",
           });
         }

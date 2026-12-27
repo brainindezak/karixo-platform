@@ -6,6 +6,12 @@ import {
   getCustomerRequestNextAction,
   isCustomerRequestOpen,
 } from "@/core/client/customerRequestNextAction";
+import {
+  classifyBookingOrder,
+  classifyCustomerOrder,
+  classifySpecialistRequestOrder,
+} from "@/core/orders/orderClassification";
+import { getRequestStatusMeta } from "@/components/ui/StatusBadge";
 
 let passed = 0;
 let failed = 0;
@@ -73,6 +79,74 @@ check(
 check(
   "Failed request load has a retry empty state",
   dashboard.includes("loadError") && dashboard.includes("تلاش مجدد")
+);
+
+// ── Mission 3: workflow-aware order classification ──────────────────────────
+// v2_direct orders END at the specialist's service_completed declaration;
+// legacy v1_escrow orders end at settled. The same status string must land
+// in different buckets per generation — this was the «completed orders stay
+// in Active» bug.
+
+check(
+  "v2_direct service_completed is COMPLETED for the customer (final declaration)",
+  classifyCustomerOrder("service_completed", "v2_direct") === "completed" &&
+    isCustomerRequestOpen("service_completed", "v2_direct") === false
+);
+
+check(
+  "v1_escrow service_completed still awaits the customer (legacy semantics kept)",
+  classifyCustomerOrder("service_completed", "v1_escrow") === "active" &&
+    isCustomerRequestOpen("service_completed", "v1_escrow") === true &&
+    classifyCustomerOrder("service_completed", null) === "active"
+);
+
+check(
+  "v2_direct next action never asks the customer to confirm completion",
+  getCustomerRequestNextAction("service_completed", "req_v2", "v2_direct")?.attention === false &&
+    getCustomerRequestNextAction("service_completed", "req_v2", "v2_direct")?.label.includes("تایید کنید") === false
+);
+
+check(
+  "v1 customer_confirmed/waiting_settlement are completed for the customer but active for the specialist",
+  classifyCustomerOrder("customer_confirmed", "v1_escrow") === "completed" &&
+    classifyCustomerOrder("waiting_settlement", "v1_escrow") === "completed" &&
+    classifySpecialistRequestOrder("customer_confirmed", "v1_escrow") === "active" &&
+    classifySpecialistRequestOrder("waiting_settlement", "v1_escrow") === "active" &&
+    classifySpecialistRequestOrder("settled", "v1_escrow") === "completed"
+);
+
+check(
+  "specialist side: v2 terminal states are finished, disputed is finished-but-flagged, in-flight stays active",
+  classifySpecialistRequestOrder("service_completed", "v2_direct") === "completed" &&
+    classifySpecialistRequestOrder("customer_confirmed", "v2_direct") === "completed" &&
+    classifySpecialistRequestOrder("service_started", "v2_direct") === "active" &&
+    classifySpecialistRequestOrder("service_completed", "v1_escrow") === "active" &&
+    classifySpecialistRequestOrder("disputed", "v2_direct") === "disputed" &&
+    classifySpecialistRequestOrder("cancelled", "v2_direct") === "cancelled" &&
+    classifySpecialistRequestOrder(null, "v2_direct") === "active"
+);
+
+check(
+  "booking buckets mirror the finished/active split on both sides",
+  classifyBookingOrder("completed", "v2_direct") === "completed" &&
+    classifyBookingOrder("waiting_confirmation", null) === "active" &&
+    classifyBookingOrder("customer_confirmed", null) === "completed" &&
+    classifyBookingOrder("cancelled", null) === "cancelled" &&
+    classifyBookingOrder("rejected", null) === "cancelled" &&
+    classifyBookingOrder("in_progress", null) === "active"
+);
+
+check(
+  "status badge never says «منتظر تایید شما» for v2_direct contracts",
+  getRequestStatusMeta("service_completed", "v2_direct").label !== "منتظر تایید شما" &&
+    getRequestStatusMeta("service_completed", "v1_escrow").label === "منتظر تایید شما"
+);
+
+check(
+  "cancelled is its own bucket for every generation and side",
+  classifyCustomerOrder("cancelled", "v2_direct") === "cancelled" &&
+    classifyCustomerOrder("cancelled", "v1_escrow") === "cancelled" &&
+    classifySpecialistRequestOrder("cancelled", null) === "cancelled"
 );
 
 console.log("==================================================");

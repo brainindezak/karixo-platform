@@ -76,7 +76,9 @@ export const CAPABILITY_KEYS = [
   "pricing", // 13 — identity approved
   "calendar", // 14 — tier-scoped (booking ladder)
   "booking", // 15 — tier-scoped + eligibility + config
-  "payout", // 17 — identity approved AND an approved bank card
+  // NOTE: the former "payout" capability (bank-card registration for
+  // platform withdrawals) was retired with the direct-payment model —
+  // Karixo never holds the service fee, so no payout destination exists.
   // ── workflow-scoped (§G.2 row 20) ──────────────────────────────────────
   "service_workflow",
 ] as const;
@@ -116,9 +118,7 @@ export type CapabilityCode =
   | "LICENSE_EXPIRED"
   // locked — tier
   | "TIER_REQUIRED"
-  | "BOOKING_DISABLED_BY_SYSTEM"
-  // locked — resource
-  | "BANK_CARD_REQUIRED";
+  | "BOOKING_DISABLED_BY_SYSTEM";
 
 /**
  * Which single gate owns the decision. This is the fix for F-6: a capability
@@ -131,8 +131,6 @@ export type CapabilityScope =
   | "service"
   /** Decided by `getSpecialistPermissionLevel` (the one booking ladder). */
   | "tier"
-  /** Decided by identity plus a separate owned resource (bank card). */
-  | "resource"
   /** Decided by whether any claimed service uses this workflow at all. */
   | "workflow";
 
@@ -150,8 +148,6 @@ export interface CapabilityDefinition {
   readonly requiresIdentity?: boolean;
   /** Requires a booking tier above `new`. */
   readonly requiresTier?: boolean;
-  /** Requires at least one bank card with an approved verification status. */
-  readonly requiresApprovedBankCard?: boolean;
   /** Requires at least one claimed service whose eligibility is OK. */
   readonly requiresEligibleService?: boolean;
   /**
@@ -252,8 +248,8 @@ export const CAPABILITY_REGISTRY: readonly CapabilityDefinition[] = [
   {
     key: "wallet",
     scope: "baseline",
-    labelFa: "کیف پول و درآمد",
-    descriptionFa: "مشاهده درآمد، تراکنش‌ها و موجودی (فقط خواندنی)",
+    labelFa: "کمیسیون‌ها و صورتحساب‌ها",
+    descriptionFa: "مشاهده کمیسیون قراردادها و وضعیت پرداخت آن",
     href: "/specialist/earnings",
     baseline: true,
   },
@@ -304,19 +300,6 @@ export const CAPABILITY_REGISTRY: readonly CapabilityDefinition[] = [
     href: "/specialist/bookings",
     baseline: false,
     requiresEligibleService: true,
-  },
-
-  // ── Resource-scoped: an owned, approved resource. (Financial flows are
-  //    owned by a future finance mission; the bank-card resource itself is
-  //    a genuine account-safety requirement, not a trust lock.)
-  {
-    key: "payout",
-    scope: "resource",
-    labelFa: "برداشت وجه",
-    descriptionFa: "انتقال درآمد به حساب بانکی تاییدشده",
-    href: "/specialist/bank-cards",
-    baseline: false,
-    requiresApprovedBankCard: true,
   },
 
   // ── Workflow-scoped (§G.2 row 20): milestones only exist for project and
@@ -372,7 +355,6 @@ export const NEXT_ACTION_FOR_CODE: Readonly<
   LICENSE_EXPIRED: { labelFa: "به‌روزرسانی پروانه کسب", href: "/specialist/verification" },
   TIER_REQUIRED: { labelFa: "ارتقای سطح متخصص", href: "/specialist/trust" },
   BOOKING_DISABLED_BY_SYSTEM: { labelFa: "بررسی سیاست‌های رزرو", href: "/specialist/trust" },
-  BANK_CARD_REQUIRED: { labelFa: "افزودن حساب بانکی", href: "/specialist/bank-cards" },
 };
 
 /** Persian explanation of a lock code — shown on the locked module itself. */
@@ -391,5 +373,4 @@ export const CODE_REASON_FA: Readonly<Record<CapabilityCode, string>> = {
   LICENSE_EXPIRED: "اعتبار مجوز این خدمت به پایان رسیده است",
   TIER_REQUIRED: "برای فعال‌سازی رزرو باید به سطح تاییدشده برسید",
   BOOKING_DISABLED_BY_SYSTEM: "رزرو به دلیل سیاست عدم‌حضور غیرفعال شده است",
-  BANK_CARD_REQUIRED: "برای برداشت وجه به یک حساب بانکی تاییدشده نیاز دارید",
 };

@@ -4,6 +4,14 @@ import { conversations, messages } from "@/db/schema";
 
 export const chatParticipantStateEnabled = () => process.env.CHAT_PARTICIPANT_STATE === "true";
 
+/** Explicit pause: CHAT_PARTICIPANT_STATE=false is the ops kill-switch for
+ * personal-state WRITES (archive/remove/presence). Unset is NOT a pause —
+ * an installed store decides — so production deployments that never set
+ * the flag still get the shipped features. Read-side privacy filters
+ * (chatPrivacyFiltersEnabled) are unaffected either way: stored choices
+ * keep applying while writes are paused. */
+export const chatParticipantStatePaused = () => process.env.CHAT_PARTICIPANT_STATE === "false";
+
 // Rollout flags control writes, not the lifetime of stored privacy choices.
 // Cache presence only: a running replica must see a later schema installation.
 // Once observed, a missing relation or probe failure fails closed.
@@ -17,6 +25,43 @@ export async function chatPrivacyFiltersEnabled(connection: Pick<typeof db, "exe
   if (!row) throw new Error("Chat privacy state unavailable");
   installed ||= row.installed;
   return installed;
+}
+
+/**
+ * Write-side availability for per-user conversation state (archive, hide,
+ * remove, presence sharing). An explicit CHAT_PARTICIPANT_STATE=false
+ * remains the kill-switch, but an installed store is enough on its own:
+ * the privacy features shipped behind
+ * CHAT_PARTICIPANT_STATE stayed unreachable in production even though the
+ * tables (and the read-side filters) were live. Fails closed when the probe
+ * itself errors or the tables are absent.
+ */
+export async function chatParticipantStoreReady(
+  connection: Pick<typeof db, "execute"> = db
+): Promise<boolean> {
+  if (chatParticipantStatePaused()) return false;
+  if (chatParticipantStateEnabled()) return true;
+  try {
+    return await chatPrivacyFiltersEnabled(connection);
+  } catch {
+    return false;
+  }
+}
+
+/** Presence leases table probe (same rollout family as the store above). */
+export async function chatPresenceStoreReady(
+  connection: Pick<typeof db, "execute"> = db
+): Promise<boolean> {
+  if (chatParticipantStatePaused()) return false;
+  if (chatParticipantStateEnabled()) return true;
+  try {
+    const [row] = (await connection.execute<{ installed: boolean }>(sql`
+      select to_regclass('public.chat_presence_leases') is not null as installed
+    `)).rows;
+    return Boolean(row?.installed);
+  } catch {
+    return false;
+  }
 }
 
 export function personalArchiveStatus(userId: string, enabled: boolean) {
