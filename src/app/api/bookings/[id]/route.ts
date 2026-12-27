@@ -14,6 +14,7 @@ import { extractIp } from "@/core/utils/userAgent";
 import { declareV2Completion, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
 import { notificationService } from "@/services/notification/notification-service";
 import { contractHasCommissionObligation } from "../../_lib/contract-cancellation";
+import { archiveConversationForCompletion } from "../../_lib/chat-archive";
 
 /** Internal: a payment landed while this transition waited for the row lock. */
 class BookingPaymentRaceError extends Error {
@@ -76,7 +77,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   const [booking] = await db.select({
     id:bookings.id,specialistId:bookings.specialistId,userId:bookings.userId,status:bookings.status,
-    isDepositRequired:bookings.isDepositRequired,depositAmount:bookings.depositAmount,
+    isDepositRequired:bookings.isDepositRequired,depositAmount:bookings.depositAmount,requestId:bookings.requestId,
   }).from(bookings).where(eq(bookings.id, id)).limit(1);
   if (!booking) return NextResponse.json({ error: "NOT_FOUND", message: "رزرو یافت نشد" }, { status: 404 });
 
@@ -356,6 +357,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         tx as unknown as Parameters<typeof enqueueQualificationReEvaluation>[0],
         { specialistId: booking.specialistId, reason: "order_completed" }
       );
+      // Finalized project: archive its conversation for both parties in the
+      // same transaction (0139; deferred while a dispute is open).
+      await archiveConversationForCompletion(tx, {
+        requestId: booking.requestId,
+        bookingId: id,
+        reason: "project_finalized",
+      });
     }
 
     return { conflict: false as const, updated };

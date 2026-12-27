@@ -53,7 +53,12 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // inside the authenticated request-owner/staff scope (owner check before
     // the query, explicit firstName/lastName projections, no wildcard, no
     // public or pre-auth surface).
-    from: 45, innerJoin: 14, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // Conversation archive (0139): the permission-gated, audit-logged staff
+    // archive endpoint adds one from(users) (customer display name by id)
+    // and one innerJoin to users via specialist_profiles (specialist display
+    // name) inside the platform-admin / disputes.manage RLS scope; explicit
+    // firstName/lastName projections, no wildcard, no public surface.
+    from: 46, innerJoin: 15, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

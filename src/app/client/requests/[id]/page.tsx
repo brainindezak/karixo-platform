@@ -49,6 +49,9 @@ interface RequestData {
   isUrgent: boolean;
   createdAt: string;
   selectedSpecialistId?: string;
+  selectedOfferId?: string;
+  cancelledAt?: string | null;
+  cancelReason?: string | null;
   selectedOffer?: {
     id: string;
     price: number;
@@ -78,9 +81,51 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
   const [loading, setLoading] = useState(true);
   const [selectedOfferId, setSelectedOfferId] = useState<string | null>(null);
   const [confirmModal, setConfirmModal] = useState(false);
+  const [cancelModal, setCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState("");
+  const [cancelling, setCancelling] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [completing, setCompleting] = useState(false);
   const [existingReview, setExistingReview] = useState<SubmittedReview | null>(null);
+
+  // Customer request cancellation BEFORE any offer acceptance: the request
+  // leaves the marketplace, live offers/invites are closed server-side and
+  // the affected specialists notified. Once an offer is accepted this path
+  // is refused (409) and the contract-cancellation panel takes over.
+  const handleCancelRequest = async () => {
+    if (!request) return;
+    setCancelling(true);
+    try {
+      const res = await fetch("/api/workflows/request-transition", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          requestId: id,
+          currentStatus: request.status,
+          action: "cancel",
+          cancelReason: cancelReason.trim() || undefined,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        showToast("success", "درخواست لغو شد");
+        setCancelModal(false);
+        setRequest((prev) => (prev ? { ...prev, status: "cancelled", cancelReason: cancelReason.trim() || null } : prev));
+        router.refresh();
+      } else {
+        showToast("error", data?.message || "لغو درخواست انجام نشد");
+        if (res.status === 409) {
+          // State changed underneath us (e.g. an offer was just accepted):
+          // reload so the correct action (contract cancellation) is shown.
+          router.refresh();
+        }
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور");
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const handleConfirmCompletion = async () => {
     setCompleting(true);
@@ -190,6 +235,10 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
 
   const isPaid = ["payment_confirmed", "contact_unlocked", "service_started", "service_completed", "customer_confirmed", "waiting_settlement", "settled"].includes(request.status);
   const canAcceptOffer = ["waiting_for_offers", "offers_received"].includes(request.status);
+  // Simple request cancellation exists only BEFORE acceptance; afterwards
+  // the staged contract-cancellation panel (below) is the only path.
+  const canCancelRequest = ["created", "waiting_for_offers", "offers_received"].includes(request.status)
+    && !request.contractId && !request.selectedOfferId && !request.selectedOffer;
 
   return (
     <AppPage maxWidth="5xl">
@@ -247,6 +296,35 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
             </div>
           </div>
         </div>
+
+        {/* Customer cancellation of a still-unaccepted request (0139) */}
+        {request.status === "cancelled" && (
+          <div className="surface-card p-5 text-sm">
+            <div className="font-bold text-text">این درخواست لغو شده است</div>
+            {request.cancelReason && (
+              <p className="mt-2 text-xs leading-relaxed text-text-secondary">دلیل لغو: {request.cancelReason}</p>
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-text-muted">
+              سابقه درخواست، پیشنهادها و دلیل لغو برای شما و تیم کاریکسو محفوظ است. این درخواست دیگر قابل پذیرش نیست.
+            </p>
+          </div>
+        )}
+
+        {canCancelRequest && (
+          <div className="surface-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-text">لغو درخواست</div>
+                <p className="mt-1 text-xs leading-relaxed text-text-muted">
+                  تا وقتی پیشنهادی را نپذیرفته‌اید، می‌توانید درخواست را لغو کنید. با لغو، درخواست از بازار کاری حذف می‌شود، پیشنهادهای دریافتی و دعوت‌های ارسالی بسته می‌شوند و متخصصان مربوطه مطلع می‌گردند.
+                </p>
+              </div>
+              <Button variant="danger" className="text-xs font-bold rounded-xl" onClick={() => { setCancelReason(""); setCancelModal(true); }}>
+                لغو درخواست
+              </Button>
+            </div>
+          </div>
+        )}
 
         {/* Selected Specialist (if paid) */}
         {isPaid && request.selectedOffer && (
@@ -444,6 +522,37 @@ export default function RequestDetailPage({ params }: { params: Promise<{ id: st
           </div>
         )}
       </div>
+
+      <Modal open={cancelModal} onClose={() => setCancelModal(false)} title="تأیید لغو درخواست" size="sm">
+        <div className="space-y-4 py-2">
+          <div className="text-xs text-zinc-300 leading-relaxed">
+            با لغو، این درخواست از بازار کاری حذف می‌شود و دیگر نمی‌توان برای آن پیشنهاد ثبت یا پیشنهادی را پذیرفت. پیشنهادهای دریافتی و دعوت‌های ارسالی بسته می‌شوند و متخصصان مربوطه مطلع خواهند شد. سابقه درخواست و دلیل لغو محفوظ می‌ماند.
+          </div>
+          <div>
+            <label htmlFor="cancel-reason" className="mb-1 block text-xs font-bold text-text-secondary">
+              دلیل لغو (اختیاری)
+            </label>
+            <textarea
+              id="cancel-reason"
+              aria-label="دلیل لغو درخواست"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value.slice(0, 1000))}
+              rows={3}
+              maxLength={1000}
+              placeholder="مثلاً: دیگر به این خدمت نیازی ندارم"
+              className="w-full rounded-xl border border-border bg-bg-secondary px-3 py-2 text-xs text-text outline-none focus:border-danger"
+            />
+          </div>
+          <div className="flex gap-2">
+            <Button variant="danger" className="flex-1 text-xs font-bold rounded-xl" loading={cancelling} onClick={handleCancelRequest}>
+              بله، درخواست لغو شود
+            </Button>
+            <Button variant="outline" className="border-zinc-800 text-xs rounded-xl" onClick={() => setCancelModal(false)}>
+              انصراف
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal open={confirmModal} onClose={() => setConfirmModal(false)} title="تایید پذیرش پیشنهاد" size="sm">
         <div className="space-y-4 py-2">

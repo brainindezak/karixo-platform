@@ -6,6 +6,7 @@ import { withStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
 import { logActivity } from "../../../../_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
+import { maybeArchivePendingConversation } from "../../../../_lib/chat-archive";
 
 const nonFinancialStates = new Set(["created", "waiting_for_offers", "offers_received", "specialist_selected", "waiting_payment", "cancelled"]);
 const closableDisputeStates = new Set(["opened", "under_review", "waiting_evidence", "evidence_requested", "decision_pending"]);
@@ -56,6 +57,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const now = new Date();
       await tx.update(disputes).set({ status: "closed", resolution: "close", decision: note || dispute.decision,
         decidedBy: staff.ctx.user.id, decidedAt: now, updatedAt: now }).where(eq(disputes.id, id));
+      // The dispute held back the conversation archive (0139): now that the
+      // case is closed, complete the deferred archive in the same tx if
+      // this was the last open dispute for the request.
+      const convRows = (await tx.execute(sql`
+        SELECT c.id FROM public.conversations c
+         WHERE c.request_id = ${linked.requestId} AND c.archived_at IS NULL
+           AND coalesce((c.archive_meta->>'pendingArchive')::boolean, false)
+         LIMIT 5`)).rows as Array<{ id?: string }>;
+      for (const c of convRows) {
+        if (typeof c.id === "string" && c.id) await maybeArchivePendingConversation(tx, c.id);
+      }
       return { kind: "closed" as const, requestId: linked.requestId };
     });
 

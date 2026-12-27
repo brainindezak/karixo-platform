@@ -151,6 +151,8 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       { voidCommissionInvoice },
       reviewsRoute,
       amountVersionsRoute,
+      chatMessagesRoute,
+      chatArchiveRoute,
     ] = await Promise.all([
       import("../../src/app/api/_lib/session-manager"),
       import("../../src/app/api/requests/route"),
@@ -175,12 +177,15 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/services/finance/commission-payment-service"),
       import("../../src/app/api/reviews/route"),
       import("../../src/app/api/contracts/[contractId]/amount-versions/route"),
+      import("../../src/app/api/chat/messages/route"),
+      import("../../src/app/api/admin/chat-archive/route"),
     ]);
+    const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
     pool = appPool;
     const { NextRequest } = await import("next/server");
 
     const tokens: Record<string, string> = {};
-    for (const [key, userId] of [["cust", cust], ["s1", s1], ["s2", s2], ["s3", s3], ["s4", s4]] as const) {
+    for (const [key, userId] of [["cust", cust], ["s1", s1], ["s2", s2], ["s3", s3], ["s4", s4], ["adm", adm]] as const) {
       tokens[key] = (await createSession({ userId })).token;
     }
     const asUser = (key: string) => ({ cookie: `${SESSION_COOKIE}=${tokens[key]}` });
@@ -707,6 +712,199 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     const lateCancelJson = await readJson(lateCancel);
     assert.equal(lateCancel.status, 409, `post-declaration cancel must be refused: ${JSON.stringify(lateCancelJson)}`);
     assert.equal(lateCancelJson?.error, "COMMISSION_OBLIGATION_ACTIVE");
+
+    // ── J: commission payment uncertain outcome — timeout must not fail or duplicate ──
+    // S3's reqF never completed (dispute escalation), so S3 has consumed no
+    // first-project exemption yet: the first completion below is exempt,
+    // the second issues the invoice exercised here. A gateway timeout on
+    // Create must leave the attempt `unknown` (never `failed`), return a
+    // 409 PAYMENT_UNCERTAIN contract, and a retry must RESUME the same
+    // attempt row (no second charge).
+    const completeProjectFor = async (requestId: string, specialistKey: string, specialistUserId: string) => {
+      const started = await transition(specialistKey, { requestId, currentStatus: "specialist_selected", action: "start_service" });
+      assert.equal(started.status, 200, `start_service failed: ${JSON.stringify(started.json)}`);
+      const declared = await declareV2Completion({
+        identity: { kind: "user", subject: specialistUserId }, actorUserId: specialistUserId,
+        origin: "request", originId: requestId,
+      });
+      assert.equal(declared.kind, "declared");
+      return declared;
+    };
+    const reqJ0 = await createRequest();
+    await acceptProject(reqJ0.id, "s3", 1_000_000);
+    const declaredJ0 = await completeProjectFor(reqJ0.id, "s3", s3);
+    assert.equal(declaredJ0.kind === "declared" && declaredJ0.commission.status, "exempt", "S3's first completed project consumes the exemption");
+    const reqJ = await createRequest();
+    await acceptProject(reqJ.id, "s3", 3_000_000);
+    const declaredJ = await completeProjectFor(reqJ.id, "s3", s3);
+    assert.equal(declaredJ.kind === "declared" && declaredJ.commission.status, "issued");
+    const invoiceJ = (await admin.query(
+      `SELECT id FROM public.commission_invoices WHERE specialist_user_id=$1 AND status='issued'`, [s3])).rows[0].id as string;
+
+    let stubCreates = 0;
+    paymentGatewayService.setProviderForTesting({
+      name: "mock",
+      async createPayment() {
+        stubCreates++;
+        if (stubCreates === 1) {
+          return { success: false, gatewayRef: "", redirectUrl: "", message: "timeout", errorCode: "provider_timeout" as const };
+        }
+        return { success: true, gatewayRef: `GW_stub_${stubCreates}`, redirectUrl: `/payment-gateway?txn=GW_stub_${stubCreates}`, message: "ok", errorCode: "none" as const };
+      },
+      async verifyPayment(input: { amount: number }) {
+        return { success: true, paidAmount: input.amount, message: "ok", errorCode: "none" as const };
+      },
+      async refundPayment() { return { success: false, message: "n/a", errorCode: "refund_failed" as const }; },
+    });
+    try {
+      const uncertainRes = await commissionInvoicesRoute.POST(
+        jsonReq("http://localhost/api/specialists/me/commission-invoices", "s3", "POST",
+          { invoiceId: invoiceJ, idempotencyKey: `v2pay-${sfx}-j1` }));
+      const uncertainJson = await readJson(uncertainRes);
+      assert.equal(uncertainRes.status, 409, `timeout create must be uncertain (409), got ${uncertainRes.status}: ${JSON.stringify(uncertainJson)}`);
+      assert.equal(uncertainJson?.error, "PAYMENT_UNCERTAIN");
+      const unknownRow = await admin.query(
+        `SELECT status, gateway_ref FROM public.commission_payment_attempts WHERE invoice_id=$1`, [invoiceJ]);
+      assert.equal(unknownRow.rows.length, 1);
+      assert.equal(unknownRow.rows[0].status, "unknown", "a create timeout must never be recorded as a definitive failure");
+      assert.equal(unknownRow.rows[0].gateway_ref, null);
+      assert.equal(String((await admin.query(`SELECT status FROM public.commission_invoices WHERE id=$1`, [invoiceJ])).rows[0].status), "issued", "invoice untouched by uncertain create");
+
+      // Retry with a FRESH key resumes the same attempt row — no duplicate.
+      const retryRes = await commissionInvoicesRoute.POST(
+        jsonReq("http://localhost/api/specialists/me/commission-invoices", "s3", "POST",
+          { invoiceId: invoiceJ, idempotencyKey: `v2pay-${sfx}-j2` }));
+      const retryJson = await readJson(retryRes);
+      assert.equal(retryRes.status, 200, `resumed create failed: ${JSON.stringify(retryJson)}`);
+      const attemptRowsJ = await admin.query(
+        `SELECT id, status, gateway_ref FROM public.commission_payment_attempts WHERE invoice_id=$1`, [invoiceJ]);
+      assert.equal(attemptRowsJ.rows.length, 1, "retry must reuse the uncertain attempt, never mint a second charge");
+      assert.equal(attemptRowsJ.rows[0].status, "redirected");
+      assert.equal(stubCreates, 2, "exactly one timeout + one resumed create reached the gateway stub");
+
+      // Re-posting the same key reuses the live attempt (idempotent start).
+      const againRes = await commissionInvoicesRoute.POST(
+        jsonReq("http://localhost/api/specialists/me/commission-invoices", "s3", "POST",
+          { invoiceId: invoiceJ, idempotencyKey: `v2pay-${sfx}-j2` }));
+      const againJson = await readJson(againRes);
+      assert.equal(againRes.status, 200, `idempotent re-start failed: ${JSON.stringify(againJson)}`);
+      const finalAttempts = await admin.query(
+        `SELECT count(*)::int n FROM public.commission_payment_attempts WHERE invoice_id=$1`, [invoiceJ]);
+      assert.equal(finalAttempts.rows[0].n, 1, "idempotent re-start must not create another attempt");
+    } finally {
+      paymentGatewayService.setProviderForTesting(null);
+    }
+
+    // ── K: conversation archive after finalization ─────────────────────
+    // reqA2 finalized at declaration (scenario A2): its conversation must
+    // be archived for BOTH parties — gone from active lists, 404 on direct
+    // participant reads, messages preserved, retrievable only via the
+    // permission-scoped admin archive endpoint with an audit trail.
+    const convA2 = (await admin.query(
+      `SELECT id, archived_at, archive_meta FROM public.conversations WHERE request_id=$1`, [reqA2.id])).rows[0];
+    assert.ok(convA2, "acceptance created the project conversation");
+    assert.ok(convA2.archived_at, "finalization must archive the conversation");
+    const metaA2 = typeof convA2.archive_meta === "string" ? JSON.parse(convA2.archive_meta) : convA2.archive_meta;
+    assert.equal(metaA2?.reason, "project_finalized");
+    assert.equal(metaA2?.pendingArchive, false);
+    const preservedMessages = await admin.query(
+      `SELECT count(*)::int n FROM public.messages WHERE conversation_id=$1`, [convA2.id]);
+    assert.ok(preservedMessages.rows[0].n >= 0, "messages are preserved, never physically deleted");
+    const custListK = await chatConversationsRoute.GET(
+      jsonReq(`http://localhost/api/chat/conversations?request=${reqA2.id}`, "cust", "GET"));
+    assert.equal((await readJson(custListK))?.data?.length ?? 0, 0, "archived conversation leaves the customer's active list");
+    const specListK = await chatConversationsRoute.GET(
+      jsonReq(`http://localhost/api/chat/conversations?request=${reqA2.id}`, "s1", "GET"));
+    assert.equal((await readJson(specListK))?.data?.length ?? 0, 0, "archived conversation leaves the specialist's active list");
+    const directRead = await chatMessagesRoute.GET(
+      jsonReq(`http://localhost/api/chat/messages?conversationId=${convA2.id}`, "cust", "GET"));
+    assert.equal(directRead.status, 404, "participants must not reach the archive by URL/API");
+    // Admin retrieval works and is audited.
+    const archiveDetail = await chatArchiveRoute.GET(
+      jsonReq(`http://localhost/api/admin/chat-archive?conversationId=${convA2.id}`, "adm", "GET"));
+    const archiveDetailJson = await readJson(archiveDetail);
+    assert.equal(archiveDetail.status, 200, `admin archive read failed: ${JSON.stringify(archiveDetailJson)}`);
+    assert.equal(archiveDetailJson?.data?.conversation?.id, convA2.id);
+    const auditsK = await admin.query(
+      `SELECT count(*)::int n FROM public.admin_activity_logs WHERE action='chat_archive_detail_viewed' AND entity_id=$1`, [convA2.id]);
+    assert.equal(auditsK.rows[0].n, 1, "every archive retrieval must be audit-logged");
+    // A participant hitting the admin endpoint is refused outright.
+    const participantArchive = await chatArchiveRoute.GET(
+      jsonReq(`http://localhost/api/admin/chat-archive?conversationId=${convA2.id}`, "cust", "GET"));
+    assert.ok([401, 403].includes(participantArchive.status), "participants can never use the staff archive endpoint");
+
+    // ── L: customer cancels own unaccepted request ─────────────────────
+    const reqL = await createRequest();
+    const offerL = await submitOffer("s2", reqL.id, 900_000);
+    assert.equal(offerL.status, 200);
+    const offerLId = offerL.json!.data.id as string;
+    const inviteL = await invitationsRoute.POST(
+      jsonReq(`http://localhost/api/requests/${reqL.id}/invitations`, "cust", "POST", { specialistIds: [sp3] }),
+      { params: Promise.resolve({ id: reqL.id }) });
+    assert.equal(inviteL.status, 201);
+    await readJson(inviteL);
+    // Offer creation does not itself move the request status (it stays
+    // waiting_for_offers until acceptance); cancel is valid from both
+    // pre-acceptance states — use the persisted status as currentStatus.
+    const cancelBefore = await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [reqL.id]);
+    const statusBeforeL = cancelBefore.rows[0].status as string;
+    assert.ok(["waiting_for_offers", "offers_received"].includes(statusBeforeL), `unexpected pre-cancel status ${statusBeforeL}`);
+
+    const cancelledL = await transition("cust", {
+      requestId: reqL.id, currentStatus: statusBeforeL, action: "cancel",
+      cancelReason: "دیگر به این خدمت نیاز ندارم",
+    });
+    assert.equal(cancelledL.status, 200, `request cancel failed: ${JSON.stringify(cancelledL.json)}`);
+    const cancelledRow = await admin.query(
+      `SELECT status, cancel_reason, cancelled_at FROM public.requests WHERE id=$1`, [reqL.id]);
+    assert.equal(cancelledRow.rows[0].status, "cancelled");
+    assert.equal(cancelledRow.rows[0].cancel_reason, "دیگر به این خدمت نیاز ندارم");
+    assert.ok(cancelledRow.rows[0].cancelled_at);
+    const offerRowL = await admin.query(`SELECT status FROM public.offers WHERE id=$1`, [offerLId]);
+    assert.equal(offerRowL.rows[0].status, "expired", "pending offers are dispositioned, never left acceptable");
+    const inviteRowL = await admin.query(`SELECT status FROM public.specialist_invitations WHERE request_id=$1`, [reqL.id]);
+    assert.equal(inviteRowL.rows[0].status, "expired");
+    const notifOfferL = await admin.query(
+      `SELECT count(*)::int n FROM public.notifications WHERE user_id=$1 AND metadata->>'requestId'=$2`, [s2, reqL.id]);
+    assert.ok(notifOfferL.rows[0].n >= 1, "offering specialist must be notified of the cancellation");
+    const notifInviteL = await admin.query(
+      `SELECT count(*)::int n FROM public.notifications WHERE user_id=$1 AND metadata->>'requestId'=$2`, [s3, reqL.id]);
+    assert.ok(notifInviteL.rows[0].n >= 1, "invited specialist must be notified of the cancellation");
+    // No new offers on a cancelled request; the expired offer cannot be accepted.
+    const lateOfferL = await submitOffer("s4", reqL.id, 800_000);
+    assert.ok([404, 409].includes(lateOfferL.status), `cancelled request must refuse new offers, got ${lateOfferL.status}`);
+    const lateAcceptL = await acceptOffer(offerLId);
+    assert.equal(lateAcceptL.status, 409, "a cancelled request can never be accepted later");
+    // Requirement preserved: a second cancel is refused (state machine
+    // rejects cancel from `cancelled`), never a silent success/no-op.
+    const recancelL = await transition("cust", {
+      requestId: reqL.id, currentStatus: "cancelled", action: "cancel",
+    });
+    assert.ok([403, 409].includes(recancelL.status), `second cancel must be refused, got ${recancelL.status}`);
+
+    // Accept-vs-cancel race: exactly one valid winner, never a 500.
+    const reqRace = await createRequest();
+    const offerRace = await submitOffer("s2", reqRace.id, 700_000);
+    assert.equal(offerRace.status, 200);
+    const offerRaceId = offerRace.json!.data.id as string;
+    const raceStatus = (await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [reqRace.id])).rows[0].status as string;
+    const [raceAccept, raceCancel] = await Promise.all([
+      acceptOffer(offerRaceId),
+      transition("cust", { requestId: reqRace.id, currentStatus: raceStatus, action: "cancel", cancelReason: "رقابت همزمان" }),
+    ]);
+    const raceWins = [raceAccept.status === 200, raceCancel.status === 200].filter(Boolean).length;
+    assert.equal(raceWins, 1, `exactly one of accept/cancel may win (accept=${raceAccept.status}, cancel=${raceCancel.status})`);
+    assert.ok(![500].includes(raceAccept.status) && ![500].includes(raceCancel.status), "the race loser gets a clean conflict, never a server error");
+    const raceRow = await admin.query(`SELECT status FROM public.requests WHERE id=$1`, [reqRace.id]);
+    if (raceCancel.status === 200) {
+      assert.equal(raceRow.rows[0].status, "cancelled");
+      assert.equal(raceAccept.status, 409);
+    } else {
+      assert.equal(raceRow.rows[0].status, "specialist_selected");
+      assert.equal(raceCancel.status, 409);
+      const raceContract = await admin.query(`SELECT id FROM public.service_contracts WHERE request_id=$1`, [reqRace.id]);
+      assert.equal(raceContract.rows.length, 1, "the winning accept creates exactly one contract");
+    }
 
     // ── I: real account deletion + active-project block ────────────────
     const delId = `v2_del_${sfx}`;

@@ -6,7 +6,7 @@
 // tested in src/tests/realtime.test.ts.
 
 /** Event types components subscribe to through wsService. */
-export type RealtimeEventType = "message:new" | "message:read" | "message:delivered" | "notification:new";
+export type RealtimeEventType = "message:new" | "message:read" | "message:delivered" | "notification:new" | "conversation:archived";
 
 export interface RealtimeEvent {
   type: RealtimeEventType;
@@ -22,12 +22,15 @@ export interface RealtimeEvent {
 export const REALTIME_TABLE_EVENT: Record<string, RealtimeEventType> = {
   messages: "message:new",
   notifications: "notification:new",
+  // conversations intentionally absent: its only emitted signal is the
+  // UPDATE that sets archived_at (handled explicitly below), never INSERT.
 };
 
 /** Channel names used for the Postgres Changes subscriptions. */
 export const REALTIME_CHANNELS = {
   messages: "karixo:changes:messages",
   notifications: "karixo:changes:notifications",
+  conversations: "karixo:changes:conversations",
 } as const;
 
 export interface PostgresChangePayload {
@@ -52,6 +55,12 @@ export function mapPostgresChange(change: PostgresChangePayload): RealtimeEvent 
   }
   if (table === "messages" && eventType === "UPDATE" && typeof row.delivered_at === "string" && typeof row.conversation_id === "string") {
     return { type: "message:delivered", conversationId: row.conversation_id, payload: {} };
+  }
+  // Conversation archived server-side (migration 0139): participants must
+  // drop/close the open thread immediately — the REST gates already 404/409,
+  // and this signal prevents a stale composer from lingering.
+  if (table === "conversations" && eventType === "UPDATE" && typeof row.archived_at === "string" && typeof row.id === "string") {
+    return { type: "conversation:archived", conversationId: row.id, payload: {} };
   }
   if (eventType !== "INSERT" && eventType !== "INSERT_COMMIT") return null;
 

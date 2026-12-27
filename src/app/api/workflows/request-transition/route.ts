@@ -12,6 +12,8 @@ import { notificationService } from "@/services/notification/notification-servic
 import { getContractByRequest } from "@/services/finance/contract-service";
 import { logActivity } from "../../_lib/activity";
 import { declareV2Completion, serializeV2CommissionOutcome } from "../../_lib/v2-completion";
+import { createNotification } from "../../_lib/notify";
+import { archiveConversationForCompletion } from "../../_lib/chat-archive";
 
 // ─── KARIXO REQUEST TRANSITION (workflow service) ───────────────────────────
 // FORENSIC FIX (audit round 3):
@@ -40,6 +42,13 @@ export async function POST(req: NextRequest) {
     const action = typeof body.action === "string" ? body.action as RequestAction : null;
     const reqId = typeof body.requestId === "string" ? body.requestId.trim() : "";
     const completionNote = typeof body.completionNote === "string" ? body.completionNote.trim().slice(0, 2000) : undefined;
+    // Customer request cancellation (pre-acceptance): optional free-text
+    // reason, preserved in request history. Never trusted for authorization.
+    const cancelReason = action === "cancel" && typeof body.cancelReason === "string"
+      ? body.cancelReason.trim().slice(0, 1000) || null
+      : action === "cancel" && body.cancelReason !== undefined && body.cancelReason !== null
+        ? "__invalid__"
+        : null;
     const completionEvidence: string[] = Array.isArray(body.completionEvidence)
       ? body.completionEvidence
           .map((a: unknown) => String(a).trim())
@@ -150,7 +159,11 @@ export async function POST(req: NextRequest) {
     // (0138 contract_cancellations), never a unilateral status flip. The
     // generic cancel action remains available for PRE-acceptance states
     // (created / waiting_for_offers / offers_received) only.
-    if (action === "cancel" && !isStaff && request.selectedSpecialistId) {
+    if (action === "cancel" && cancelReason === "__invalid__") {
+      return NextResponse.json({ error: "VALIDATION_ERROR", message: "دلیل لغو نامعتبر است" }, { status: 400 });
+    }
+
+    if (action === "cancel" && !isStaff && (request.selectedSpecialistId || request.selectedOfferId)) {
       const contract = await getContractByRequest(reqId);
       return NextResponse.json({
         error: "CANCELLATION_PROCESS_REQUIRED",
@@ -289,6 +302,10 @@ export async function POST(req: NextRequest) {
       if (completionEvidence.length > 0) updateData.completionEvidence = completionEvidence;
       updateData.completedAt = now;
     }
+    if (action === "cancel") {
+      updateData.cancelledAt = now;
+      updateData.cancelReason = cancelReason;
+    }
 
     // Lock, revalidate and transition as one unit. Cancellation additionally
     // checks the private payment/escrow boundary while holding the request row:
@@ -314,6 +331,18 @@ export async function POST(req: NextRequest) {
         const boundary = (result as unknown as { rows: Array<{ boundary?: string | null }> }).rows[0]?.boundary;
         // An unknown/null-suppressed database result fails closed.
         if (boundary !== null) return { kind: "payment_review" as const };
+        // Pre-acceptance invariant, re-checked under the row lock so a
+        // concurrent accept cannot slip between the outer guard and this
+        // write (the accept path commits only from waiting_for_offers /
+        // offers_received; holding the request row serializes the two).
+        // An accepted offer or an existing contract means the simple
+        // request cancel must NOT bypass the staged contract-cancellation
+        // process (0138).
+        const [accepted] = (await tx.execute(sql`
+          SELECT EXISTS (SELECT 1 FROM public.offers o WHERE o.request_id = ${reqId} AND o.status = 'accepted')
+              OR EXISTS (SELECT 1 FROM public.service_contracts c WHERE c.request_id = ${reqId}) AS has_accepted
+        `)).rows as Array<{ has_accepted?: boolean }>;
+        if (accepted?.has_accepted !== false) return { kind: "accepted_offer" as const };
       }
 
       let escrowToComplete: string | null = null;
@@ -344,7 +373,76 @@ export async function POST(req: NextRequest) {
         if (!updatedEscrow) throw new Error("REQUEST_ESCROW_SYNC_FAILED");
       }
 
-      return { kind: "updated" as const, updatedRow };
+      // Customer request cancellation (pre-acceptance): disposition every
+      // live offer/invitation atomically with the status change, and notify
+      // the affected specialists inside the same transaction (signed
+      // notification RPC). Offers become `expired` (the accept path reserves
+      // that status for requests that left the marketplace undecided), the
+      // request leaves the marketplace, and history (request, offers,
+      // invitations, reason) is preserved — never deleted.
+      let cancelNotifiedUserIds: string[] = [];
+      let cancelExpiredOffers = 0;
+      let cancelExpiredInvitations = 0;
+      if (action === "cancel") {
+        const offerSenders = (await tx.execute(sql`
+          SELECT DISTINCT sp.user_id AS user_id
+            FROM public.offers o
+            JOIN public.specialist_profiles sp ON sp.id = o.specialist_id
+           WHERE o.request_id = ${reqId} AND o.status = 'pending'`)).rows as Array<{ user_id?: string }>;
+        const invitees = (await tx.execute(sql`
+          SELECT DISTINCT si.specialist_user_id AS user_id
+            FROM public.specialist_invitations si
+           WHERE si.request_id = ${reqId} AND si.status IN ('pending', 'viewed')`)).rows as Array<{ user_id?: string }>;
+        // Lock live offers/invitations BEFORE updating them, in the same
+        // request-row → offer-row order as the accept path, so a concurrent
+        // accept-vs-cancel race serializes here instead of deadlocking.
+        await tx.execute(sql`
+          SELECT id FROM public.offers WHERE request_id = ${reqId} AND status = 'pending' FOR UPDATE`);
+        await tx.execute(sql`
+          SELECT id FROM public.specialist_invitations
+           WHERE request_id = ${reqId} AND status IN ('pending', 'viewed') FOR UPDATE`);
+        const expiredOffers = await tx.execute(sql`
+          UPDATE public.offers SET status = 'expired', updated_at = now()
+           WHERE request_id = ${reqId} AND status = 'pending'`);
+        const expiredInvitations = await tx.execute(sql`
+          UPDATE public.specialist_invitations SET status = 'expired', updated_at = now()
+           WHERE request_id = ${reqId} AND status IN ('pending', 'viewed')`);
+        cancelExpiredOffers = expiredOffers.rowCount ?? 0;
+        cancelExpiredInvitations = expiredInvitations.rowCount ?? 0;
+        const notifyIds = [...new Set([
+          ...offerSenders.map((r) => r.user_id).filter((v): v is string => typeof v === "string" && v.length > 0),
+          ...invitees.map((r) => r.user_id).filter((v): v is string => typeof v === "string" && v.length > 0),
+        ])].filter((uid) => uid !== auth.callerUser.user.id);
+        for (const uid of notifyIds) {
+          await createNotification({
+            userId: uid,
+            actorUserId: auth.callerUser.user.id,
+            operation: "request_lifecycle",
+            type: "request",
+            title: "درخواست مشتری لغو شد",
+            body: "درخواستی که برای آن پیشنهاد ثبت کرده بودید یا به آن دعوت شده بودید توسط مشتری لغو شد و دیگر در دسترس نیست.",
+            link: "/specialist/requests",
+            metadata: { requestId: reqId },
+          }, tx);
+        }
+        cancelNotifiedUserIds = notifyIds;
+      }
+
+      // Legacy (non-v2) completion finalizes the project artifacts only at
+      // its terminal states (v2 archives inside declareV2Completion, above;
+      // the escrow settle path is server-owned elsewhere). The request
+      // state machine never yields "completed" here — legacy service
+      // completion lands on service_completed and archives when the linked
+      // booking (if any) completes, or on settlement via its own path.
+      let conversationArchive: string | null = null;
+      if (action === "complete_service" && result.nextStatus === "settled") {
+        conversationArchive = await archiveConversationForCompletion(tx, {
+          requestId: reqId,
+          reason: "project_finalized",
+        });
+      }
+
+      return { kind: "updated" as const, updatedRow, cancelNotifiedUserIds, cancelExpiredOffers, cancelExpiredInvitations, conversationArchive };
     });
     if (persisted.kind === "not_found") {
       return NextResponse.json({ error: "NOT_FOUND", message: "درخواست یافت نشد" }, { status: 404 });
@@ -356,6 +454,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         error: "REQUEST_PAYMENT_REVIEW_REQUIRED",
         message: "برای لغو درخواست دارای تلاش یا سابقه مالی، بررسی امن پرداخت لازم است",
+      }, { status: 409 });
+    }
+    if (persisted.kind === "accepted_offer") {
+      return NextResponse.json({
+        error: "CANCELLATION_PROCESS_REQUIRED",
+        message: "این درخواست پذیرفته شده است؛ لغو آن باید از مسیر لغو قرارداد با ثبت دلیل و تصمیم طرفین انجام شود",
       }, { status: 409 });
     }
     if (persisted.kind === "escrow_conflict") {
@@ -385,6 +489,11 @@ export async function POST(req: NextRequest) {
         toStatus: result.nextStatus,
         completionNote: action === "complete_service" ? completionNote : undefined,
         evidenceCount: action === "complete_service" ? completionEvidence.length : 0,
+        cancelReason: action === "cancel" ? cancelReason : undefined,
+        expiredOffers: action === "cancel" ? persisted.cancelExpiredOffers : undefined,
+        expiredInvitations: action === "cancel" ? persisted.cancelExpiredInvitations : undefined,
+        notifiedSpecialists: action === "cancel" ? persisted.cancelNotifiedUserIds.length : undefined,
+        conversationArchive: persisted.conversationArchive ?? undefined,
         role: auth.callerUser.user.role,
       },
     });

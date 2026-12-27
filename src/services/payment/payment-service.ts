@@ -29,11 +29,41 @@ import { ZibalProvider } from "./zibal-provider";
 
 const GATEWAY_TIMEOUT_MS = 10000;
 
-// Do not send real charges until current official endpoint, currency-unit,
-// callback and verification contracts are reviewed and sandbox-tested. Adapter
-// classes remain available for isolated contract tests, but production routing
-// is intentionally fail-closed for now.
-const LIVE_PROVIDER_CONTRACTS_VERIFIED = false;
+// Provider contracts are verified PER ADAPTER against the provider's
+// official documentation before live routing is enabled for it:
+//  - Zibal (verified 2026-12 against help.zibal.ir IPG docs): POST
+//    /v1/request {merchant, amount in RIAL, callbackUrl, orderId} →
+//    {result:100, trackId}; POST /v1/verify → {result:100|201, status:1,
+//    amount in RIAL, refNumber, orderId}; callback is an unsigned GET
+//    (success/trackId/orderId/status) that only IDENTIFIES the attempt.
+//    Our adapter implements exactly this contract and binds Verify proof
+//    to the persisted attempt before any settlement.
+//  - Zarinpal: not yet re-verified — stays fail-closed.
+// Live routing also requires complete explicit configuration: the public
+// sandbox merchant ("zibal"/"sandbox") is never treated as a live key, and
+// the callback origin must be a well-formed HTTPS URL. Anything short of
+// that fails closed instead of silently charging through a wrong route.
+const ZARINPAL_CONTRACT_VERIFIED = false;
+
+function isHttpsOrigin(value: string | undefined): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Complete, explicit Zibal configuration — the ONLY way live Zibal routing opens. */
+export function zibalLiveConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  const merchant = env.ZIBAL_MERCHANT_KEY?.trim() ?? "";
+  const lowered = merchant.toLowerCase();
+  if (!merchant || lowered === "zibal" || lowered === "sandbox") return false;
+  // The callback must land on a real HTTPS origin we control: either an
+  // explicit ZIBAL_CALLBACK_URL or the public site URL fallback.
+  return isHttpsOrigin(env.ZIBAL_CALLBACK_URL) || isHttpsOrigin(env.NEXT_PUBLIC_SITE_URL);
+}
 
 function resolveProvider(providerName?: string): PaymentProvider {
   const configured = (providerName ?? process.env.PAYMENT_GATEWAY ?? "").toLowerCase();
@@ -41,7 +71,7 @@ function resolveProvider(providerName?: string): PaymentProvider {
   const hasZibal = Boolean(process.env.ZIBAL_MERCHANT_KEY);
 
   if (configured === "zarinpal") {
-    return LIVE_PROVIDER_CONTRACTS_VERIFIED && hasZarinpal
+    return ZARINPAL_CONTRACT_VERIFIED && hasZarinpal
       ? new ZarinPalProvider({
           merchantId: process.env.ZARINPAL_MERCHANT_ID!,
           sandbox: process.env.ZARINPAL_SANDBOX === "true",
@@ -50,8 +80,8 @@ function resolveProvider(providerName?: string): PaymentProvider {
   }
 
   if (configured === "zibal") {
-    return LIVE_PROVIDER_CONTRACTS_VERIFIED && hasZibal
-      ? new ZibalProvider({ merchantKey: process.env.ZIBAL_MERCHANT_KEY! })
+    return zibalLiveConfigured()
+      ? new ZibalProvider({ merchantKey: process.env.ZIBAL_MERCHANT_KEY!.trim() })
       : new FailClosedPaymentProvider();
   }
 
@@ -62,13 +92,12 @@ function resolveProvider(providerName?: string): PaymentProvider {
   // Do not silently choose a gateway when multiple credentials are present.
   // Explicit PAYMENT_GATEWAY is required in that case.
   if (!configured && hasZarinpal !== hasZibal) {
-    if (!LIVE_PROVIDER_CONTRACTS_VERIFIED) return new FailClosedPaymentProvider();
-    return hasZarinpal
-      ? new ZarinPalProvider({
-          merchantId: process.env.ZARINPAL_MERCHANT_ID!,
-          sandbox: process.env.ZARINPAL_SANDBOX === "true",
-        })
-      : new ZibalProvider({ merchantKey: process.env.ZIBAL_MERCHANT_KEY! });
+    // A single credential may route implicitly ONLY when it is the
+    // contract-verified live configuration; Zarinpal stays fail-closed.
+    if (hasZarinpal) return new FailClosedPaymentProvider();
+    return zibalLiveConfigured()
+      ? new ZibalProvider({ merchantKey: process.env.ZIBAL_MERCHANT_KEY!.trim() })
+      : new FailClosedPaymentProvider();
   }
 
   if (!configured && !hasZarinpal && !hasZibal && allowMockPaymentProvider()) {

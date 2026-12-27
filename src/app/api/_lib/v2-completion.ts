@@ -29,6 +29,7 @@ import { validatePricingBreakdown } from "@/core/finance/contract-amounts";
 import { toMinorAllowZero } from "@/core/finance/money";
 import { appendFinancialAudit } from "@/services/finance/ledger-service";
 import { issueCommissionInvoiceInTx, type IssueCommissionInvoiceResult } from "@/services/finance/commission-invoice-service";
+import { archiveConversationForCompletion } from "./chat-archive";
 
 export type DeclareV2CompletionInput = {
   identity: RlsUserIdentity;
@@ -330,6 +331,17 @@ export async function declareV2Completion(input: DeclareV2CompletionInput): Prom
     if (!commission) {
       throw new Error(`V2_COMMISSION_ISSUANCE_FAILED:${issued.kind}`);
     }
+
+    // The project is finalized: archive its conversation for BOTH parties
+    // in the same transaction (0139). Messages/attachments/history are
+    // preserved untouched; participants simply stop seeing the thread in
+    // their active lists. An open dispute defers the archive until closure.
+    await archiveConversationForCompletion(tx, {
+      requestId: contract.requestId,
+      bookingId: contract.bookingId,
+      contractId: contract.id,
+      reason: "project_finalized",
+    });
 
     await appendFinancialAudit(tx, {
       actorId: input.actorUserId,

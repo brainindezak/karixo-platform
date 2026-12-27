@@ -110,6 +110,12 @@ class RealtimeWs {
           client.channel(REALTIME_CHANNELS.notifications)
             .on("postgres_changes", { event: "INSERT", schema: "public", table: "notifications" }, signalChange)
             .subscribe(statusChanged);
+          // Conversation archive signal: when the server archives a thread
+          // (completion/dispute-close), open UIs close it via the
+          // `conversation:archived` event instead of trusting REST polling.
+          client.channel(REALTIME_CHANNELS.conversations)
+            .on("postgres_changes", { event: "UPDATE", schema: "public", table: "conversations" }, signalChange)
+            .subscribe(statusChanged);
         } catch (error) {
           if (this.client === client) this.dropClient();
           throw error;

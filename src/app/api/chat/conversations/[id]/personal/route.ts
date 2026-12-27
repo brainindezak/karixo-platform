@@ -24,6 +24,11 @@ export async function POST(req: NextRequest, context: { params: Promise<{ id: st
   const changed = await db.transaction(async (tx) => {
     const member = await chatMembership(id, user, tx);
     if (!member) return null;
+    // System archive (migration 0139) is terminal for participants: a
+    // personal "restore" must never resurrect it. Under RLS the archived row
+    // is already invisible (404 above); this explicit check also holds when
+    // RLS context is unavailable.
+    if (member.conversation.archivedAt) return null;
     if (member.counterpart) await lockChatPair(tx, user.id, member.counterpart);
     if ((await chatMembership(id, user, tx))?.counterpart !== member.counterpart) return null;
     let updated;
