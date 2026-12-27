@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 147
+    "rawSqlCandidates": 151
   },
   "drizzle": [
     {
@@ -148,7 +148,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/_lib/slice.ts",
-      "line": 884,
+      "line": 885,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "fetchOffersForCaller",
@@ -1007,7 +1007,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/chat/conversations/route.ts",
-      "line": 122,
+      "line": 123,
       "operation": "from",
       "category": "relationship-or-service-workflow",
       "function": "getConversationsForCaller",
@@ -1025,7 +1025,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/chat/conversations/route.ts",
-      "line": 134,
+      "line": 135,
       "operation": "innerJoin",
       "category": "relationship-or-service-workflow",
       "function": "getConversationsForCaller",
@@ -4759,15 +4759,43 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 83,
+      "line": 86,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 99,
+      "line": 102,
       "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 594,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 661,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 678,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 691,
+      "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
@@ -4836,13 +4864,6 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 549,
-      "sqlVerb": "UPDATE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/private-chat-payment-disposable.test.ts",
       "line": 554,
       "sqlVerb": "UPDATE",
       "category": "test-only"
@@ -4850,7 +4871,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/private-chat-payment-disposable.test.ts",
-      "line": 555,
+      "line": 559,
+      "sqlVerb": "UPDATE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/private-chat-payment-disposable.test.ts",
+      "line": 560,
       "sqlVerb": "UPDATE",
       "category": "test-only"
     },
@@ -5242,7 +5270,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/app/api/chat/conversations/route.ts",
-      "line": 95,
+      "line": 96,
       "sqlVerb": "FROM",
       "category": "relationship-or-service-workflow"
     },
