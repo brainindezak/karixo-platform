@@ -201,7 +201,7 @@ export function BookingWidget({ specialistId, services = [] }: BookingWidgetProp
         </Button>
 
         <p className="text-xs text-muted-foreground text-center">
-          رزرو شما با قرارداد و پرداخت محافظت‌شده کاریکسو پیگیری می‌شود. در صورت اختلاف، تسویه تا تصمیم طبق سیاست متوقف می‌شود.
+          رزرو شما با قرارداد شفاف ثبت و پیگیری می‌شود؛ هزینه خدمت مستقیماً به متخصص پرداخت می‌گردد. در صورت اختلاف، موضوع طبق سیاست قرارداد و بررسی پشتیبانی پیگیری می‌شود.
         </p>
       </div>
     </div>
