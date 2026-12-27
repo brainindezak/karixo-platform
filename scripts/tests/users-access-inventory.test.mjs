@@ -58,7 +58,14 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // and one innerJoin to users via specialist_profiles (specialist display
     // name) inside the platform-admin / disputes.manage RLS scope; explicit
     // firstName/lastName projections, no wildcard, no public surface.
-    from: 46, innerJoin: 15, leftJoin: 23, rightJoin: 0, fullJoin: 0,
+    // Supplementary mission #2: the shared account-deletion pipeline moves
+    // the self-service route's users accesses into _lib/account-deletion.ts
+    // unchanged (neutral), and the Super-Admin DELETE adds ONE from(users)
+    // existence/role pre-check with an explicit id/role/deletedAt projection
+    // inside the super_admin + step-up + typed-confirmation scope; the
+    // pipeline itself re-reads under the admin RLS identity. No wildcard,
+    // no new public or pre-auth surface.
+    from: 47, innerJoin: 15, leftJoin: 23, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,

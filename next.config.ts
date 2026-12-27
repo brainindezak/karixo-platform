@@ -65,6 +65,18 @@ const nextConfig: NextConfig = {
     // size; 210 prerendered pages still generate in seconds. This key only
     // affects `next build` worker pools — `next start` does not read it.
     cpus: 2,
+    // Commission lock freshness: the site-wide lock is enforced server-side
+    // in the root layout from live DB state on every request. The default
+    // client Router Cache would serve previously-rendered pages on soft
+    // navigation WITHOUT re-running that check, letting a newly-locked
+    // specialist view protected content until a hard refresh. Zero
+    // staleTimes forces every navigation back to the server, so the lock
+    // (and its release the moment a verified Zibal payment settles) always
+    // reflects current PostgreSQL state — never a stale page payload.
+    staleTimes: {
+      dynamic: 0,
+      static: 0,
+    },
     optimizePackageImports: [
       "framer-motion",
       "lenis",

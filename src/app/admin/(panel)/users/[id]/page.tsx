@@ -2,13 +2,14 @@
 
 import { useState, useEffect, use } from "react";
 import Link from "next/link";
-import { ArrowRight, Ban, CheckCircle, Shield, Save, Search, UserCheck } from "lucide-react";
+import { ArrowRight, Ban, CheckCircle, Shield, Save, Search, Trash2, UserCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { SearchPicker } from "@/components/ui/SearchPicker";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
 import { formatToman, formatRelativeTime, formatJalaliDate } from "@/core/utils/jalali";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import type { Role } from "@/core/auth/rbac";
@@ -54,6 +55,11 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
   const [saving, setSaving] = useState(false);
   const [selectedRole, setSelectedRole] = useState("");
   const [confirmAction, setConfirmAction] = useState<"block" | "activate" | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState("");
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     fetch(`/api/admin/users/${id}`)
@@ -65,7 +71,47 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
         }
       })
       .finally(() => setLoading(false));
+    // Account deletion is a Super-Admin-only capability; only then is the
+    // destructive section rendered (the API enforces the same rule).
+    fetch("/api/auth/session", { headers: authHeaders() })
+      .then((r) => r.json())
+      .then((d) => setIsSuperAdmin(d?.data?.user?.role === "super_admin"))
+      .catch(() => setIsSuperAdmin(false));
   }, [id]);
+
+  const deleteUser = async () => {
+    if (!user) return;
+    setDeleting(true);
+    playClickTick();
+    try {
+      const res = await fetch(`/api/admin/users/${id}`, {
+        method: "DELETE",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: deleteReason.trim(),
+          confirmation: deleteConfirmText.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        playSuccessChime();
+        showToast("success", data.message || "حساب کاربر حذف شد");
+        setDeleteOpen(false);
+        setUser(null);
+      } else {
+        showToast(
+          "error",
+          data.error === "STEP_UP_REQUIRED"
+            ? "برای حذف حساب، ابتدا از تنظیمات امنیت حساب احراز مجدد کنید"
+            : data.message || "خطا در حذف حساب",
+        );
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور؛ وضعیت حساب را بررسی کنید");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const saveRole = async () => {
     if (!user) return;
@@ -230,7 +276,81 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
             انجام می‌شود.
           </p>
         </div>
+
+        {/* Account deletion — Super Admin only. Distinct from suspension:
+            suspension keeps the account (and its phone binding); deletion
+            anonymizes the identity, frees the phone number, and is blocked
+            while obligations are unresolved. */}
+        {isSuperAdmin && !STAFF_ROLES.has(user.role) && (
+          <div className="rounded-3xl p-6 sm:p-8 space-y-4 border border-red-500/30 bg-red-500/[0.04]">
+            <div className="flex items-center gap-2">
+              <Trash2 size={18} className="text-red-400" />
+              <h3 className="font-bold text-sm text-red-300">حذف حساب کاربر</h3>
+            </div>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              حذف حساب با مسدودسازی متفاوت است: اطلاعات هویتی کاربر ناشناس‌سازی می‌شود و شماره تماس
+              او آزاد خواهد شد تا بتواند دوباره ثبت‌نام کند. سوابق مالی، قراردادها و لاگ‌های ممیزی
+              حفظ می‌شوند. تا وقتی پروژه فعال، اختلاف باز یا کمیسیون پرداخت‌نشده وجود داشته باشد،
+              حذف ممکن نیست. این اقدام فقط برای مدیر ارشد، با احراز مجدد و ثبت دلیل انجام می‌شود.
+            </p>
+            <Button variant="danger" className="text-xs font-bold rounded-xl" onClick={() => setDeleteOpen(true)}>
+              <Trash2 size={14} className="ml-1" />
+              حذف دائمی حساب
+            </Button>
+          </div>
+        )}
       </main>
+
+      {deleteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-red-500/30 rounded-3xl p-6 sm:p-8 max-w-md w-full space-y-4">
+            <h3 className="font-bold text-sm text-red-300">حذف دائمی حساب کاربر</h3>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              این اقدام هویت «{user.firstName} {user.lastName}» را ناشناس‌سازی و شماره او را آزاد می‌کند.
+              سوابق مالی و قراردادی حفظ می‌شوند و بازگشت‌پذیر نیست.
+            </p>
+            <div>
+              <label htmlFor="delete-reason" className="block text-xs text-zinc-400 mb-2">دلیل حذف (الزامی — در لاگ ممیزی ثبت می‌شود)</label>
+              <textarea
+                id="delete-reason"
+                aria-label="دلیل حذف حساب"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                rows={3}
+                placeholder="دلیل حذف را بنویسید…"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-red-500/50 resize-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="delete-confirm" className="block text-xs text-zinc-400 mb-2">
+                برای تأیید، عبارت «حذف حساب» را دقیقاً بنویسید
+              </label>
+              <input
+                id="delete-confirm"
+                aria-label="عبارت تأیید حذف حساب"
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder="حذف حساب"
+                className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:outline-none focus:border-red-500/50"
+              />
+            </div>
+            <div className="flex gap-2 justify-end pt-1">
+              <Button variant="outline" className="text-xs border-zinc-800" onClick={() => setDeleteOpen(false)} disabled={deleting}>
+                انصراف
+              </Button>
+              <Button
+                variant="danger"
+                className="text-xs font-bold"
+                loading={deleting}
+                disabled={deleteReason.trim().length < 10 || deleteConfirmText.trim() !== "حذف حساب"}
+                onClick={deleteUser}
+              >
+                حذف حساب
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmDialog
         open={Boolean(confirmAction)}

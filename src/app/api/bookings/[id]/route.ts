@@ -365,6 +365,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         reason: "project_finalized",
       });
     }
+    if (updated.status === "cancelled") {
+      // Definitive cancellation finalizes the project too: archive its
+      // conversation(s) for both parties (deferred while a dispute is open).
+      await archiveConversationForCompletion(tx, {
+        requestId: booking.requestId,
+        bookingId: id,
+        reason: "booking_cancelled",
+      });
+    }
 
     return { conflict: false as const, updated };
     });

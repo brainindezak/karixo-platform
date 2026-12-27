@@ -767,7 +767,10 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     "src/app/api/specialists/me/portfolio/[id]/route.ts": "portfolio",
     "src/app/api/specialists/me/cards/route.ts": "profile",
     "src/app/api/specialists/me/cards/[id]/route.ts": "profile",
-    "src/app/api/specialists/me/withdrawals/route.ts": "payout",
+    // specialists/me/withdrawals REMOVED from the matrix (supplementary
+    // mission #2): POST is retired with 410 WITHDRAWAL_DISABLED under the
+    // direct-payment model — there is no payout action left to gate. The
+    // GET history read stays session-scoped and moves no money.
     "src/app/api/specialists/me/escrow-release/route.ts": "jobs",
     "src/app/api/specialists/me/booking-settings/route.ts": "calendar",
     "src/app/api/bookings/[id]/route.ts": "jobs",

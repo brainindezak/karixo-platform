@@ -70,7 +70,7 @@ function metricFor(
     case "wallet":
       return {
         value: formatToman(summary.availableBalance ?? 0),
-        hint: "قابل برداشت",
+        hint: "موجودی سوابق تسویه",
       };
     case "payout":
       return {

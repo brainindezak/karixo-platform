@@ -163,8 +163,8 @@ export const CAPABILITY_MODULES: readonly CapabilityModuleMeta[] = [
   },
   {
     key: "wallet",
-    titleFa: "درآمد و کیف پول",
-    summaryFa: "مشاهده درآمد، تراکنش‌ها و موجودی قابل برداشت",
+    titleFa: "درآمد و سوابق تسویه",
+    summaryFa: "مشاهده درآمد قراردادها و سوابق تسویه تاریخی",
     icon: <Wallet size={18} aria-hidden="true" />,
     href: "/specialist/earnings",
     order: 120,
@@ -172,8 +172,8 @@ export const CAPABILITY_MODULES: readonly CapabilityModuleMeta[] = [
   },
   {
     key: "payout",
-    titleFa: "برداشت وجه",
-    summaryFa: "انتقال درآمد به حساب بانکی تاییدشده",
+    titleFa: "کارت‌های بانکی",
+    summaryFa: "مدیریت کارت‌های بانکی ثبت‌شده برای سوابق تسویه",
     icon: <Banknote size={18} aria-hidden="true" />,
     href: "/specialist/bank-cards",
     order: 130,

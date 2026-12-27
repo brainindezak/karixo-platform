@@ -46,9 +46,13 @@ export async function hasOpenDisputeForRequest(
 }
 
 /**
- * Archives the conversation linked to a finalized project (in the caller's
- * transaction). Idempotent: an already-archived conversation is untouched.
- * Returns "archived" | "deferred" | "already" | "none".
+ * Archives EVERY conversation linked to a finalized project (in the caller's
+ * transaction): a request can own both the request conversation
+ * (`conv_<requestId>`) and a booking conversation (`conv_<bookingId>`), and
+ * archiving only one of them left the other visible in participants' lists.
+ * Idempotent: already-archived conversations are untouched. Returns
+ * "archived" | "deferred" | "already" | "none" aggregated over all matches
+ * (deferred wins over archived so callers know a dispute still holds it).
  */
 export async function archiveConversationForCompletion(
   tx: ChatTx,
@@ -58,19 +62,21 @@ export async function archiveConversationForCompletion(
     SELECT c.id, c.archived_at
       FROM public.conversations c
      WHERE (c.request_id = ${input.requestId ?? null}::text AND ${input.requestId ?? null}::text IS NOT NULL)
-        OR (c.booking_id = ${input.bookingId ?? null}::text AND ${input.bookingId ?? null}::text IS NOT NULL)
-     ORDER BY c.created_at DESC
-     LIMIT 1`);
-  const row = rows.rows[0] as { id: string; archived_at: string | null } | undefined;
-  if (!row) return "none";
-  if (row.archived_at) return "already";
+        OR (c.booking_id = ${input.bookingId ?? null}::text AND ${input.bookingId ?? null}::text IS NOT NULL)`);
+  const matches = rows.rows as Array<{ id: string; archived_at: string | null }>;
+  if (!matches.length) return "none";
 
   const pending = await hasOpenDisputeForRequest(tx, input.requestId);
+  const live = matches.filter((row) => !row.archived_at);
+  if (!live.length) return "already";
+
   if (pending) {
     await tx.execute(sql`
       UPDATE public.conversations
          SET archive_meta = ${META(true, input)}::jsonb, updated_at = now()
-       WHERE id = ${row.id} AND archived_at IS NULL`);
+       WHERE archived_at IS NULL
+         AND ((request_id = ${input.requestId ?? null}::text AND ${input.requestId ?? null}::text IS NOT NULL)
+           OR (booking_id = ${input.bookingId ?? null}::text AND ${input.bookingId ?? null}::text IS NOT NULL))`);
     return "deferred";
   }
 
@@ -78,7 +84,9 @@ export async function archiveConversationForCompletion(
     UPDATE public.conversations
        SET status = 'archived', archived_at = now(),
            archive_meta = ${META(false, input)}::jsonb, updated_at = now()
-     WHERE id = ${row.id} AND archived_at IS NULL`);
+     WHERE archived_at IS NULL
+       AND ((request_id = ${input.requestId ?? null}::text AND ${input.requestId ?? null}::text IS NOT NULL)
+         OR (booking_id = ${input.bookingId ?? null}::text AND ${input.bookingId ?? null}::text IS NOT NULL))`);
   return "archived";
 }
 

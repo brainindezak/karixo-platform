@@ -8,21 +8,16 @@ import {
   CreditCard,
   DollarSign,
   TrendingUp,
-  Wallet,
   PiggyBank,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Input } from "@/components/ui/Input";
-import { Modal } from "@/components/ui/Modal";
-import { showToast } from "@/components/ui/Toast";
 import { AppPage } from "@/components/layout/AppPage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
-import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
 interface Earnings {
   wallet: { availableBalance: number; lockedBalance: number };
@@ -83,16 +78,6 @@ interface FirstContractBenefit {
   futureCommissionPolicy: { rateType: "percentage" | "fixed"; rateValue: number; currency: string; scope: string | null; note: string } | null;
 }
 
-interface BankCard {
-  id: string;
-  bankName: string;
-  cardHolderName: string;
-  maskedPan: string;
-  iban: string;
-  verificationStatus: string;
-  isDefault: boolean;
-}
-
 const escrowStatusMap: Record<string, { label: string; variant: "success" | "warning" | "danger" | "default" | "info" }> = {
   held_in_escrow: { label: "در انتظار تسویه", variant: "info" },
   service_completed: { label: "تکمیل شده", variant: "warning" },
@@ -112,32 +97,21 @@ const withdrawalStatusMap: Record<string, { label: string; variant: "success" | 
 
 export default function EarningsPage() {
   const [earnings, setEarnings] = useState<Earnings | null>(null);
-  const [cards, setCards] = useState<BankCard[]>([]);
   const [commissionInvoices, setCommissionInvoices] = useState<CommissionInvoice[]>([]);
   const [firstContractBenefit, setFirstContractBenefit] = useState<FirstContractBenefit | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("escrows");
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [withdrawAmount, setWithdrawAmount] = useState("");
-  const [selectedCard, setSelectedCard] = useState("");
-  const [submitting, setSubmitting] = useState(false);
 
   const load = () => {
     Promise.all([
       fetch("/api/specialists/me/earnings", { headers: authHeaders() }).then((r) => r.json()),
-      fetch("/api/specialists/me/cards", { headers: authHeaders() }).then((r) => r.json()),
       fetch("/api/specialists/me/commission-invoices", { headers: authHeaders(), cache: "no-store" }).then((r) => r.json()),
       fetch("/api/specialists/me/first-contract-benefit", { headers: authHeaders(), cache: "no-store" }).then((r) => r.json()),
     ])
-      .then(([earn, cardsData, invoiceData, benefitData]) => {
+      .then(([earn, invoiceData, benefitData]) => {
         if (earn.success) setEarnings(earn.data);
         if (invoiceData.success) setCommissionInvoices(invoiceData.data || []);
         if (benefitData.success) setFirstContractBenefit(benefitData.data as FirstContractBenefit);
-        if (cardsData.success) {
-          setCards(cardsData.data || []);
-          const def = (cardsData.data || []).find((c: BankCard) => c.isDefault);
-          setSelectedCard(def?.id || (cardsData.data || [])[0]?.id || "");
-        }
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
@@ -146,39 +120,6 @@ export default function EarningsPage() {
   useEffect(() => {
     load();
   }, []);
-
-  const submitWithdrawal = async () => {
-    const amount = Number(withdrawAmount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      showToast("error", "مبلغ معتبر وارد کنید");
-      return;
-    }
-    setSubmitting(true);
-    playClickTick();
-    try {
-      const res = await fetch("/api/specialists/me/withdrawals", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ amount, cardId: selectedCard || undefined }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        playEscrowTick();
-        showToast("success", data.message || "درخواست برداشت ثبت شد");
-        setWithdrawOpen(false);
-        setWithdrawAmount("");
-        load();
-      } else {
-        showToast("error", data.message || "خطا در ثبت درخواست");
-      }
-    } catch {
-      showToast("error", "خطا در ارتباط با سرور");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const verifiedCards = cards.filter((c) => c.verificationStatus === "approved");
 
   return (
     <AppPage maxWidth="5xl">
@@ -231,34 +172,23 @@ export default function EarningsPage() {
                     <DollarSign size={22} />
                   </div>
                   <div>
-                    <div className="text-xs text-text-muted">مبالغ تسویه‌شده (قابل واریز به شبا)</div>
+                    <div className="text-xs text-text-muted">موجودی ثبت‌شده در سوابق تسویه</div>
                     <div className="num-tabular text-2xl font-bold text-success" dir="ltr">
                       {formatToman(earnings.wallet.availableBalance)}
                     </div>
                   </div>
                 </div>
 
-                <Button
-                  className="cta-shine w-full"
-                  size="sm"
-                  disabled={verifiedCards.length === 0 || earnings.wallet.availableBalance < 50000}
-                  onClick={() => setWithdrawOpen(true)}
-                >
-                  <Wallet size={14} className="ml-1" />
-                  درخواست تسویه و برداشت به حساب بانکی
-                </Button>
-                {verifiedCards.length === 0 && (
-                  <p className="text-[10px] text-zinc-500 mt-2 text-center">
-                    برای برداشت، ابتدا یک کارت بانکی تاییدشده ثبت کنید
-                  </p>
-                )}
+                <p className="text-[11px] leading-5 text-text-secondary">
+                  در مدل پرداخت مستقیم، مبلغ قرارداد مستقیماً بین مشتری و متخصص تسویه می‌شود و موجودی درآمدی روی پلتفرم نگهداری نمی‌شود؛ بنابراین برداشت وجه از پلتفرم انجام نمی‌شود. ارقام بالا سوابق تسویه‌های تاریخی پلتفرم است.
+                </p>
               </div>
 
               {[
                 { label: "درآمد ثبت‌شده", value: earnings.totals.totalEarnings, icon: <TrendingUp size={18} />, color: "text-accent" },
                 { label: "در انتظار تسویه", value: earnings.totals.escrowBalance, icon: <PiggyBank size={18} />, color: "text-info" },
-                { label: "برداشت شده", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-success" },
-                { label: "در انتظار واریز", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-warning" },
+                { label: "تسویه‌شده (تاریخی)", value: earnings.totals.withdrawnAmount, icon: <CheckCircle size={18} />, color: "text-success" },
+                { label: "تسویه در انتظار (تاریخی)", value: earnings.totals.pendingWithdrawals, icon: <Clock size={18} />, color: "text-warning" },
               ].map((s) => (
                 <div key={s.label} className="surface-card surface-card-hover p-4">
                   <div className={`${s.color} mb-1.5`}>{s.icon}</div>
@@ -272,7 +202,7 @@ export default function EarningsPage() {
               <section className="surface-card p-5" aria-labelledby="commission-invoices-title">
                 <h2 id="commission-invoices-title" className="mb-3 text-sm font-bold text-text">صورتحساب کمیسیون قراردادها</h2>
                 <p role="note" className="mb-3 rounded-xl border border-warning/20 bg-warning/5 p-3 text-[11px] leading-5 text-text-muted">
-                  این فهرست فقط صورتحساب‌های صادرشده را نشان می‌دهد؛ پرداخت آنلاین و تأیید خودکار پرداخت کمیسیون در این نسخه فعال نیست. وضعیت «صادرشده» رسید پرداخت نیست و صدور صورتحساب به‌معنی وصول وجه نیست.
+                  پرداخت کمیسیون از صفحه «پرداخت کمیسیون» انجام می‌شود و پس از تأیید پرداخت در درگاه، محدودیت حساب فوراً برداشته می‌گردد. وضعیت «صادرشده» در این فهرست به‌معنی پرداخت‌شده نیست.
                 </p>
                 <div className="space-y-3">
                   {commissionInvoices.map((invoice) => (
@@ -294,7 +224,7 @@ export default function EarningsPage() {
             <Tabs
               tabs={[
                 { id: "escrows", label: "پروژه‌ها و مبالغ قرارداد", count: earnings.escrows.length },
-                { id: "withdrawals", label: "تاریخچه برداشت‌ها", count: earnings.withdrawals.length },
+                { id: "withdrawals", label: "سوابق تسویه", count: earnings.withdrawals.length },
               ]}
               activeTab={activeTab}
               onChange={setActiveTab}
@@ -391,37 +321,6 @@ export default function EarningsPage() {
         )}
       </div>
 
-      <Modal open={withdrawOpen} onClose={() => setWithdrawOpen(false)} title="درخواست تسویه به حساب بانکی" size="sm">
-        <div className="space-y-4 py-2">
-          <div className="flex items-center justify-between rounded-2xl border border-border bg-surface-muted p-3 text-xs">
-            <span className="text-text-muted">مبالغ تسویه‌شده:</span>
-            <span className="font-bold text-success" dir="ltr">{formatToman(earnings?.wallet.availableBalance ?? 0)}</span>
-          </div>
-
-          <Input
-            label="مبلغ درخواستی (تومان)"
-            type="number"
-            placeholder="۵۰۰,۰۰۰"
-            value={withdrawAmount}
-            onChange={(e) => setWithdrawAmount(e.target.value)}
-            dir="ltr"
-            min={50000}
-          />
-
-          <div className="flex gap-2 pt-2">
-            <Button
-              className="flex-1"
-              variant="success"
-              loading={submitting}
-              disabled={verifiedCards.length === 0}
-              onClick={submitWithdrawal}
-            >
-              ثبت درخواست واریز
-            </Button>
-            <Button variant="outline" onClick={() => setWithdrawOpen(false)}>انصراف</Button>
-          </div>
-        </div>
-      </Modal>
     </AppPage>
   );
 }

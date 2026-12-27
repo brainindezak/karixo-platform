@@ -9,7 +9,13 @@
 // declaration, invoice issuance, commission lock, Zibal-style callback
 // confirm + idempotent duplicate, wrong-track rejection) · B invitation
 // channel (invite-only invisibility, invitation lifecycle, unified
-// acceptance) · C first-quota concurrency · D admin void + rate snapshot.
+// acceptance) · C first-quota concurrency · D admin void + rate snapshot ·
+// J uncertain payment resume · K archive on finalization · L customer
+// cancel · M archive-all + deferred-archive-on-dispute + non-resurrection ·
+// N per-party phone visibility · O chat attachment authorization ·
+// P Super-Admin deletion vs suspension phone semantics · Q withdrawal
+// retirement (410) · R commission lock follows DB state in-session ·
+// S truthful system-settings surface (allowlisted runtime keys).
 import assert from "node:assert/strict";
 import { realpathSync, statSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -153,6 +159,11 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       amountVersionsRoute,
       chatMessagesRoute,
       chatArchiveRoute,
+      adminUsersRoute,
+      withdrawalsRoute,
+      systemSettingsRoute,
+      chatAttachmentsRoute,
+      { archiveConversationForCompletion, maybeArchivePendingConversation },
     ] = await Promise.all([
       import("../../src/app/api/_lib/session-manager"),
       import("../../src/app/api/requests/route"),
@@ -179,6 +190,11 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/app/api/contracts/[contractId]/amount-versions/route"),
       import("../../src/app/api/chat/messages/route"),
       import("../../src/app/api/admin/chat-archive/route"),
+      import("../../src/app/api/admin/users/[id]/route"),
+      import("../../src/app/api/specialists/me/withdrawals/route"),
+      import("../../src/app/api/admin/system-settings/route"),
+      import("../../src/app/api/chat/attachments/[id]/route"),
+      import("../../src/app/api/_lib/chat-archive"),
     ]);
     const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
     pool = appPool;
@@ -905,6 +921,287 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       const raceContract = await admin.query(`SELECT id FROM public.service_contracts WHERE request_id=$1`, [reqRace.id]);
       assert.equal(raceContract.rows.length, 1, "the winning accept creates exactly one contract");
     }
+
+    // ── M: archive covers EVERY linked conversation; no resurrection ───
+    // Scenario A2's request is finalized: every conversation row linked to
+    // it must be archived, and neither a fresh open nor a message POST may
+    // bring a thread back. An OPEN dispute defers the archive (thread stays
+    // reachable); closing the dispute completes it.
+    const convRowsM = (await admin.query(
+      `SELECT id, archived_at FROM public.conversations WHERE request_id=$1`, [reqA2.id])).rows;
+    assert.ok(convRowsM.length >= 1, "acceptance created the project conversation");
+    assert.ok(convRowsM.every((r) => r.archived_at), "every conversation of a finalized request is archived (request + booking rows alike)");
+    const reopenM = await chatConversationsRoute.POST(
+      jsonReq("http://localhost/api/chat/conversations", "cust", "POST", { requestId: reqA2.id }));
+    assert.ok([404, 409].includes(reopenM.status), `finalized request must not open a fresh conversation (${reopenM.status})`);
+    await readJson(reopenM);
+    const resurrectMsgM = await chatMessagesRoute.POST(
+      jsonReq("http://localhost/api/chat/messages", "cust", "POST", {
+        conversationId: convA2.id, content: "پیام بعد از آرشیو نباید ثبت شود", clientMessageId: crypto.randomUUID(),
+      }));
+    assert.ok([404, 409].includes(resurrectMsgM.status), `archived thread must refuse new messages (${resurrectMsgM.status})`);
+    await readJson(resurrectMsgM);
+    const afterMessagesM = await admin.query(
+      `SELECT count(*)::int n FROM public.messages WHERE conversation_id=$1`, [convA2.id]);
+    assert.equal(afterMessagesM.rows[0].n, preservedMessages.rows[0].n, "no message may be appended to an archived thread");
+
+    const reqM = await createRequest();
+    await acceptProject(reqM.id, "s2", 2_500_000);
+    const convM = (await admin.query(
+      `SELECT id FROM public.conversations WHERE request_id=$1 AND archived_at IS NULL`, [reqM.id])).rows[0];
+    assert.ok(convM, "acceptance creates a live conversation");
+    const disputeM = (await admin.query(
+      `INSERT INTO public.disputes(request_id,filed_by_id,filed_by_role,reason)
+       VALUES ($1,$2,'client','اختلاف آزمایشی یکپارچه') RETURNING id`, [reqM.id, cust])).rows[0];
+    const deferredM = await runWithRlsUserIdentity({ kind: "user", subject: cust }, () =>
+      db.transaction(async (tx) => archiveConversationForCompletion(tx, { requestId: reqM.id, reason: "project_finalized" })));
+    assert.equal(deferredM, "deferred", "open dispute must defer the archive, never hide the thread");
+    const liveReadM = await chatMessagesRoute.GET(
+      jsonReq(`http://localhost/api/chat/messages?conversationId=${convM.id}`, "cust", "GET"));
+    assert.equal(liveReadM.status, 200, "participants keep access while a dispute is open");
+    await readJson(liveReadM);
+    await admin.query(`UPDATE public.disputes SET status='closed' WHERE id=$1`, [disputeM.id]);
+    const archivedNowM = await runWithRlsUserIdentity({ kind: "user", subject: cust }, () =>
+      db.transaction(async (tx) => maybeArchivePendingConversation(tx, convM.id)));
+    assert.equal(archivedNowM, true, "closing the dispute completes the deferred archive");
+    const goneReadM = await chatMessagesRoute.GET(
+      jsonReq(`http://localhost/api/chat/messages?conversationId=${convM.id}`, "s2", "GET"));
+    assert.equal(goneReadM.status, 404, "once archived, the thread leaves participant reach");
+    await readJson(goneReadM);
+
+    // ── N: per-party phone visibility in chat ───────────────────────────
+    // Each party's setting is independent and server-persisted. The raw
+    // number is serialized ONLY when contact is unlocked AND the owner
+    // opted in; an outsider gets no oracle at all.
+    const reqN = await createRequest();
+    await acceptProject(reqN.id, "s2", 2_000_000);
+    const convN = (await admin.query(
+      `SELECT id FROM public.conversations WHERE request_id=$1 AND archived_at IS NULL`, [reqN.id])).rows[0];
+    assert.ok(convN, "acceptance creates the phone-visibility conversation");
+    const specPhoneN = (await admin.query(`SELECT phone FROM public.users WHERE id=$1`, [s2])).rows[0].phone as string;
+    const readConvN = async (key: string) => {
+      const res = await chatConversationsRoute.GET(
+        jsonReq(`http://localhost/api/chat/conversations?conversation=${convN.id}`, key, "GET"));
+      const json = await readJson(res);
+      return { status: res.status, conv: json?.data?.[0] as Record<string, any> | undefined };
+    };
+    const beforeN = await readConvN("cust");
+    assert.ok(beforeN.conv, "customer reads own conversation");
+    assert.equal(beforeN.conv.counterpartPhone, null, "default opt-out must never serialize the raw number");
+    assert.equal(beforeN.conv.counterpartPhoneVisible, false);
+    const patchN = await chatConversationsRoute.PATCH(
+      jsonReq("http://localhost/api/chat/conversations", "s2", "PATCH", { conversationId: convN.id, visible: true }));
+    const patchJsonN = await readJson(patchN);
+    assert.equal(patchN.status, 200, `phone-visibility patch failed: ${JSON.stringify(patchJsonN)}`);
+    const afterN = await readConvN("cust");
+    assert.equal(afterN.conv?.counterpartPhoneVisible, true, "specialist opt-in becomes visible to the counterpart");
+    if (afterN.conv?.contactUnlocked) {
+      assert.equal(afterN.conv.counterpartPhone, specPhoneN, "unlocked + opted-in shows the number");
+    } else {
+      assert.equal(afterN.conv?.counterpartPhone, null, "contract-locked: number stays hidden even with the visibility flag on");
+    }
+    const patchCustN = await chatConversationsRoute.PATCH(
+      jsonReq("http://localhost/api/chat/conversations", "cust", "PATCH", { conversationId: convN.id, visible: true }));
+    assert.equal(patchCustN.status, 200);
+    await readJson(patchCustN);
+    const specViewN = await readConvN("s2");
+    assert.equal(specViewN.conv?.myPhoneVisible, true, "specialist sees own persisted visibility state");
+    assert.equal(specViewN.conv?.counterpartPhoneVisible, true, "customer opt-in is independent of the specialist's");
+    const offN = await chatConversationsRoute.PATCH(
+      jsonReq("http://localhost/api/chat/conversations", "s2", "PATCH", { conversationId: convN.id, visible: false }));
+    assert.equal(offN.status, 200);
+    await readJson(offN);
+    const finalN = await readConvN("cust");
+    assert.equal(finalN.conv?.counterpartPhoneVisible, false, "opt-out persists server-side across reads");
+    assert.equal(finalN.conv?.counterpartPhone, null, "opt-out hides the number immediately");
+    const outsiderN = await readConvN("s4");
+    assert.equal(outsiderN.status, 404, "non-participant gets nothing (no phone oracle)");
+
+    // ── O: chat attachment send + authorized access only ────────────────
+    const fileIdO = crypto.randomUUID();
+    await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ($1,$2,'documents',$3,'chat','image/png',2048,'private')`,
+      [fileIdO, cust, `chat/${crypto.randomUUID().replaceAll("-", "")}.png`]);
+    const sendFileO = await chatMessagesRoute.POST(
+      jsonReq("http://localhost/api/chat/messages", "cust", "POST", {
+        conversationId: convN.id, content: "تصویر پیوست", clientMessageId: crypto.randomUUID(), attachmentFileId: fileIdO,
+      }));
+    const sendFileJsonO = await readJson(sendFileO);
+    assert.equal(sendFileO.status, 200, `attachment message failed: ${JSON.stringify(sendFileJsonO)}`);
+    const msgsO = await chatMessagesRoute.GET(
+      jsonReq(`http://localhost/api/chat/messages?conversationId=${convN.id}`, "s2", "GET"));
+    const msgsJsonO = await readJson(msgsO);
+    const listO: any[] = Array.isArray(msgsJsonO?.data) ? msgsJsonO.data : (msgsJsonO?.data?.data ?? []);
+    const fileMsgO = listO.find((m) => m.attachmentUrl);
+    assert.ok(fileMsgO, "specialist sees the attachment message");
+    assert.equal(fileMsgO.attachmentUrl, `/api/chat/attachments/${fileMsgO.id}`, "renderer receives the authorized attachment path, never the raw file URL");
+    const partAccessO = await chatAttachmentsRoute.GET(
+      jsonReq(`http://localhost/api/chat/attachments/${fileMsgO.id}`, "s2", "GET"),
+      { params: Promise.resolve({ id: fileMsgO.id }) });
+    assert.ok([200, 302, 503].includes(partAccessO.status), `participant passes attachment authorization (got ${partAccessO.status}; 503 = mock storage has no bytes)`);
+    await readJson(partAccessO).catch(() => null);
+    const outsiderAccessO = await chatAttachmentsRoute.GET(
+      jsonReq(`http://localhost/api/chat/attachments/${fileMsgO.id}`, "s4", "GET"),
+      { params: Promise.resolve({ id: fileMsgO.id }) });
+    assert.equal(outsiderAccessO.status, 404, "non-participant can never fetch the attachment");
+    await readJson(outsiderAccessO).catch(() => null);
+    const foreignFileO = crypto.randomUUID();
+    await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ($1,$2,'documents',$3,'chat','image/png',2048,'private')`,
+      [foreignFileO, s2, `chat/${crypto.randomUUID().replaceAll("-", "")}.png`]);
+    const foreignSendO = await chatMessagesRoute.POST(
+      jsonReq("http://localhost/api/chat/messages", "cust", "POST", {
+        conversationId: convN.id, content: "تصویر دیگران", clientMessageId: crypto.randomUUID(), attachmentFileId: foreignFileO,
+      }));
+    assert.equal(foreignSendO.status, 400, "attaching another user's file must be refused");
+    await readJson(foreignSendO);
+    await admin.query(`DELETE FROM public.stored_files WHERE id = ANY($1)`, [[fileIdO, foreignFileO]]).catch(() => undefined);
+
+    // ── P: Super-Admin deletion frees the phone; suspension keeps it ────
+    const seedStepUpP = async (userId: string) => {
+      const sess = (await admin.query(
+        `SELECT id FROM public.sessions WHERE user_id=$1 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`, [userId])).rows[0];
+      assert.ok(sess, "actor session exists for step-up binding");
+      await admin.query(`INSERT INTO public.auth_step_ups(id,user_id,session_id,role_at_verification,method,assurance,expires_at)
+        VALUES ($1,$2,$3,'super_admin','totp','totp', now() + interval '1 hour')`,
+        [crypto.randomUUID(), userId, sess.id]);
+    };
+    const delTargetP = `v2_delt_${sfx}`;
+    const delPhoneP = phoneFor(7);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES ($1,$2,'client',true,true,now())`, [delTargetP, delPhoneP]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)`, [`v2_deltp_${sfx}`, delTargetP]);
+    const adminDelReqP = (body: unknown) => jsonReq(`http://localhost/api/admin/users/${delTargetP}`, "adm", "DELETE", body);
+    const noStepP = await adminUsersRoute.DELETE(
+      adminDelReqP({ reason: "حذف آزمایشی توسط مدیر ارشد سیستم", confirmation: "حذف حساب" }),
+      { params: Promise.resolve({ id: delTargetP }) });
+    assert.equal(noStepP.status, 403, `deletion without step-up must be refused (${noStepP.status})`);
+    assert.equal((await readJson(noStepP))?.error, "STEP_UP_REQUIRED");
+    await seedStepUpP(adm);
+    const shortReasonP = await adminUsersRoute.DELETE(
+      adminDelReqP({ reason: "کوتاه", confirmation: "حذف حساب" }),
+      { params: Promise.resolve({ id: delTargetP }) });
+    assert.equal(shortReasonP.status, 400, "a recorded reason is mandatory");
+    await readJson(shortReasonP);
+    const noConfirmP = await adminUsersRoute.DELETE(
+      adminDelReqP({ reason: "حذف آزمایشی توسط مدیر ارشد سیستم" }),
+      { params: Promise.resolve({ id: delTargetP }) });
+    assert.equal(noConfirmP.status, 400, "typed confirmation is mandatory");
+    await readJson(noConfirmP);
+    const doneP = await adminUsersRoute.DELETE(
+      adminDelReqP({ reason: "حذف آزمایشی توسط مدیر ارشد سیستم", confirmation: "حذف حساب" }),
+      { params: Promise.resolve({ id: delTargetP }) });
+    const doneJsonP = await readJson(doneP);
+    assert.equal(doneP.status, 200, `super-admin deletion failed: ${JSON.stringify(doneJsonP)}`);
+    const targetRowP = (await admin.query(`SELECT deleted_at, phone, first_name FROM public.users WHERE id=$1`, [delTargetP])).rows[0];
+    assert.ok(targetRowP.deleted_at, "target marked deleted");
+    assert.notEqual(targetRowP.phone, delPhoneP, "phone anonymized — number freed");
+    assert.equal(targetRowP.first_name, "کاربر حذف‌شده");
+    const auditP = await admin.query(
+      `SELECT count(*)::int n FROM public.admin_activity_logs WHERE action='user.delete' AND entity_id=$1`, [delTargetP]);
+    assert.equal(auditP.rows[0].n, 1, "admin deletion is audit-logged");
+    const rebornP = `v2_reborn_${sfx}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES ($1,$2,'client',true,true,now())`, [rebornP, delPhoneP]);
+
+    const suspTargetP = `v2_susp_${sfx}`;
+    const suspPhoneP = phoneFor(8);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES ($1,$2,'client',true,true,now())`, [suspTargetP, suspPhoneP]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)`, [`v2_suspp_${sfx}`, suspTargetP]);
+    const suspResP = await adminUsersRoute.PATCH(
+      jsonReq(`http://localhost/api/admin/users/${suspTargetP}`, "adm", "PATCH", { isActive: false }),
+      { params: Promise.resolve({ id: suspTargetP }) });
+    const suspJsonP = await readJson(suspResP);
+    assert.equal(suspResP.status, 200, `suspend failed: ${JSON.stringify(suspJsonP)}`);
+    const suspRowP = (await admin.query(`SELECT phone, deleted_at, suspended_at FROM public.users WHERE id=$1`, [suspTargetP])).rows[0];
+    assert.equal(suspRowP.phone, suspPhoneP, "suspended account keeps its phone binding");
+    assert.ok(!suspRowP.deleted_at);
+    assert.ok(suspRowP.suspended_at, "suspension recorded");
+    await assert.rejects(
+      admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES ($1,$2,'client',true,true,now())`, [`v2_susp2_${sfx}`, suspPhoneP]),
+      "suspended phone must NOT be reusable for a fresh registration",
+    );
+    const plainAdminP = `v2_adm2_${sfx}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES ($1,$2,'admin',true,true,now())`, [plainAdminP, phoneFor(9)]);
+    const plainTokenP = (await createSession({ userId: plainAdminP })).token;
+    const plainDelP = await adminUsersRoute.DELETE(
+      new NextRequest(`http://localhost/api/admin/users/${suspTargetP}`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json", cookie: `${SESSION_COOKIE}=${plainTokenP}` },
+        body: JSON.stringify({ reason: "تلاش حذف توسط مدیر عادی سیستم", confirmation: "حذف حساب" }),
+      }),
+      { params: Promise.resolve({ id: suspTargetP }) });
+    assert.equal(plainDelP.status, 403, `plain platform admin must not delete accounts (${plainDelP.status})`);
+    await readJson(plainDelP);
+    // Inline cleanup of scenario-P fixtures (main cleanup covers the rest).
+    for (const uid of [delTargetP, rebornP, suspTargetP, plainAdminP]) {
+      await admin.query(`DELETE FROM public.auth_step_ups WHERE user_id=$1`, [uid]).catch(() => undefined);
+      await admin.query(`DELETE FROM public.sessions WHERE user_id=$1`, [uid]).catch(() => undefined);
+      await admin.query(`DELETE FROM public.client_profiles WHERE user_id=$1`, [uid]).catch(() => undefined);
+      await admin.query(`DELETE FROM public.users WHERE id=$1`, [uid]).catch(() => undefined);
+    }
+    await admin.query(`DELETE FROM public.auth_step_ups WHERE user_id=$1`, [adm]).catch(() => undefined);
+
+    // ── Q: specialist withdrawal creation is retired (410) ──────────────
+    // Direct-payment model: the platform holds no specialist income, so no
+    // withdrawal may be created. Historical settlement records stay readable.
+    // s4 (no outstanding commission — its invoice was voided in D) so the
+    // request reaches the withdrawals handler itself, not the lock gate.
+    const withdrawQ = await withdrawalsRoute.POST(
+      jsonReq("http://localhost/api/specialists/me/withdrawals", "s4", "POST", { amountMinor: 10000, bankCardId: crypto.randomUUID() }));
+    assert.equal(withdrawQ.status, 410, `withdrawal creation must stay retired (${withdrawQ.status})`);
+    assert.equal((await readJson(withdrawQ))?.error, "WITHDRAWAL_DISABLED");
+    const withdrawHistQ = await withdrawalsRoute.GET(
+      jsonReq("http://localhost/api/specialists/me/withdrawals", "s4", "GET"));
+    assert.equal(withdrawHistQ.status, 200, "historical settlement records stay readable");
+    await readJson(withdrawHistQ);
+
+    // ── R: commission lock follows DB state within the same session ─────
+    // s3 still owes invoiceJ (scenario J). Voiding it in the database must
+    // lift the lock for the SAME session token — no logout/login, no stale
+    // cache. Paid/voided invoices never lock (basis: issued|overdue only).
+    assert.equal(await specialistHasCommissionDue(s3), true, "s3 still owes invoiceJ from scenario J");
+    const lockedR = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "s3", "GET"));
+    assert.equal(lockedR.status, 423);
+    assert.equal((await readJson(lockedR))?.error, "SPECIALIST_COMMISSION_DUE");
+    const voidedR = await voidCommissionInvoice(
+      { kind: "user", subject: adm }, "super_admin", invoiceJ,
+      "ابطال آزمایشی در تست یکپارچه بازار نسخه دو", false);
+    assert.equal(voidedR.kind, "voided");
+    assert.equal(await specialistHasCommissionDue(s3), false, "voided invoice never locks");
+    const unlockedR = await requestsRoute.GET(jsonReq("http://localhost/api/requests", "s3", "GET"));
+    assert.equal(unlockedR.status, 200, "same session token works immediately after the DB state changes — no logout/login");
+    await readJson(unlockedR);
+
+    // ── S: system-settings surface is truthful + allowlist-only ─────────
+    const settingsGetS = await systemSettingsRoute.GET(
+      jsonReq("http://localhost/api/admin/system-settings", "adm", "GET"));
+    const settingsJsonS = await readJson(settingsGetS);
+    assert.equal(settingsGetS.status, 200, `settings GET failed: ${JSON.stringify(settingsJsonS)}`);
+    const effKeysS = ((settingsJsonS?.data?.effective ?? []) as Array<{ key: string }>).map((e) => e.key);
+    assert.ok(effKeysS.includes("booking.auto_release_hours") && effKeysS.includes("booking.max_active_per_customer"),
+      "both runtime booking keys are reported with their effective defaults");
+    const custSettingsS = await systemSettingsRoute.GET(
+      jsonReq("http://localhost/api/admin/system-settings", "cust", "GET"));
+    assert.ok([401, 403].includes(custSettingsS.status), "customers never read system settings");
+    await readJson(custSettingsS);
+    await seedStepUpP(adm);
+    const badKeyS = await systemSettingsRoute.PUT(
+      jsonReq("http://localhost/api/admin/system-settings", "adm", "PUT", { key: "commission.default_percentage", value: 7 }));
+    assert.equal(badKeyS.status, 400, "reference keys are not editable here (fee policies own the live rate)");
+    await readJson(badKeyS);
+    const goodS = await systemSettingsRoute.PUT(
+      jsonReq("http://localhost/api/admin/system-settings", "adm", "PUT", { key: "booking.auto_release_hours", value: 48 }));
+    const goodJsonS = await readJson(goodS);
+    assert.equal(goodS.status, 200, `editable key save failed: ${JSON.stringify(goodJsonS)}`);
+    const settingsGet2S = await systemSettingsRoute.GET(
+      jsonReq("http://localhost/api/admin/system-settings", "adm", "GET"));
+    const settingsJson2S = await readJson(settingsGet2S);
+    const effS = ((settingsJson2S?.data?.effective ?? []) as Array<{ key: string; storedValue: number | null }>).find((e) => e.key === "booking.auto_release_hours");
+    assert.equal(effS?.storedValue, 48, "runtime key persisted and read back");
+    const auditS = await admin.query(
+      `SELECT count(*)::int n FROM public.admin_activity_logs WHERE action='system_setting.update' AND entity_id='booking.auto_release_hours'`);
+    assert.equal(auditS.rows[0].n, 1, "settings writes are audit-logged");
+    await admin.query(`DELETE FROM public.system_settings WHERE key='booking.auto_release_hours'`).catch(() => undefined);
+    await admin.query(`DELETE FROM public.auth_step_ups WHERE user_id=$1`, [adm]).catch(() => undefined);
 
     // ── I: real account deletion + active-project block ────────────────
     const delId = `v2_del_${sfx}`;

@@ -13,8 +13,13 @@ import { AppPage } from "@/components/layout/AppPage";
 import { Calendar } from "lucide-react";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { playClickTick } from "@/core/sound/soundEngine";
+import { Tabs } from "@/components/ui/Tabs";
 import { ContractAmountPanel } from "@/components/finance/ContractAmountPanel";
 import { ContractCancellationPanel } from "@/components/requests/ContractCancellationPanel";
+
+// Finished booking states (both workflow versions): completed/cancelled
+// orders leave the ACTIVE list and stay reachable as history.
+const FINISHED_BOOKING_STATUSES = new Set(["completed", "cancelled", "customer_confirmed", "waiting_settlement", "settled"]);
 
 interface Booking {
   id: string;
@@ -46,6 +51,7 @@ const statusMap: Record<string, { label: string; variant: "default" | "success" 
 export default function ClientBookingsPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState("active");
 
   useEffect(() => {
     (async () => {
@@ -78,6 +84,13 @@ export default function ClientBookingsPage() {
     }
   };
 
+  const filteredBookings = bookings.filter((b) => {
+    if (activeTab === "active") return !FINISHED_BOOKING_STATUSES.has(b.status);
+    if (activeTab === "finished") return FINISHED_BOOKING_STATUSES.has(b.status) && b.status !== "cancelled";
+    if (activeTab === "cancelled") return b.status === "cancelled";
+    return true;
+  });
+
   return (
     <AppPage maxWidth="4xl">
       <div className="space-y-6">
@@ -87,15 +100,25 @@ export default function ClientBookingsPage() {
           title="رزروهای آنلاین و زمان‌بندی‌شده"
         />
 
+        <Tabs
+          tabs={[
+            { id: "active", label: "رزروهای فعال" },
+            { id: "finished", label: "تکمیل‌شده" },
+            { id: "cancelled", label: "لغوشده" },
+            { id: "all", label: "همه (تاریخچه)" },
+          ]}
+          activeTab={activeTab}
+          onChange={(tab) => { playClickTick(); setActiveTab(tab); }}
+        >
         {loading ? (
           <div className="space-y-3"><CardSkeleton /><CardSkeleton /></div>
-        ) : bookings.length === 0 ? (
+        ) : filteredBookings.length === 0 ? (
           <div className="surface-card">
-            <EmptyState icon={<Calendar size={32} />} title="رزرو آنلاینی ثبت نشده است" description="از صفحه هر متخصص می‌توانید زمان حضور دلخواه خود را رزرو کنید." />
+            <EmptyState icon={<Calendar size={32} />} title="رزروی در این وضعیت یافت نشد" description="از صفحه هر متخصص می‌توانید زمان حضور دلخواه خود را رزرو کنید." />
           </div>
         ) : (
           <div className="space-y-3">
-            {bookings.map((b) => {
+            {filteredBookings.map((b) => {
               const meta = b.contractWorkflowVersion === "v2_direct" && b.status === "completed"
                 ? { label: "پایان خدمت اعلام شد", variant: "success" as const }
                 : statusMap[b.status] || { label: b.status, variant: "default" as const };
@@ -125,6 +148,7 @@ export default function ClientBookingsPage() {
             })}
           </div>
         )}
+        </Tabs>
       </div>
     </AppPage>
   );

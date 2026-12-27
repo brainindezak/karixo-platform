@@ -126,7 +126,12 @@ const tests: Array<{ name: string; test: () => Promise<boolean> | boolean }> = [
   },
   {
     name: "Specialist and finance invoice screens do not imply that invoice collection or provider proof is available",
-    test: () => source("src/app/specialist/earnings/page.tsx").includes("پرداخت آنلاین و تأیید خودکار پرداخت کمیسیون در این نسخه فعال نیست") &&
+    // Commission payment IS live now (Zibal, verified callback): the earnings
+    // screen must say so truthfully and must not resurrect withdrawal; the
+    // admin invoice list stays a read-only surface that runs no collection.
+    test: () => source("src/app/specialist/earnings/page.tsx").includes("برداشت وجه از پلتفرم انجام نمی‌شود") &&
+      source("src/app/specialist/earnings/page.tsx").includes("پرداخت کمیسیون از صفحه") &&
+      !source("src/app/specialist/earnings/page.tsx").includes("در این نسخه فعال نیست") &&
       source("src/app/admin/(panel)/finance/commission-invoices/page.tsx").includes("مسیر وصول، callback یا تأیید پرداخت صورتحساب را اجرا نمی‌کند"),
   },
   {

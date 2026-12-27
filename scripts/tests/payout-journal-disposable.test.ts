@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import test from "node:test";
 import { eq } from "drizzle-orm";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { seedCompletedSpecialistOnboardingFixture } from "./specialist-onboarding-fixture";
 import { parseManualTransferReference } from "../../src/services/finance/payout-shadow-journal";
 
@@ -34,7 +34,11 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
   const { confirmPaymentForRequest } = await import("../../src/app/api/_lib/payments");
   const { hashToken, createSession } = await import("../../src/app/api/_lib/session-manager");
   const { recordBoundStepUp } = await import("../../src/services/auth/step-up-service");
-  const { walletService } = await import("../../src/services/wallet/wallet-service");
+  const { walletService, lockPayableAccount } = await import("../../src/services/wallet/wallet-service");
+  const { hasShadowPayoutBudget, postShadowPayoutReservation } = await import("../../src/services/finance/payout-shadow-journal");
+  const { captureShadowEnabled } = await import("../../src/services/finance/capture-shadow-journal");
+  const { withdrawalIdentityGate } = await import("../../src/services/identity/payout-gate");
+  const { withRlsUserTransaction } = await import("../../src/db/rls-identity");
   const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
   const { MockPaymentProvider } = await import("../../src/services/payment/payment-provider");
   const { reviewShadowPayoutStatement } = await import("../../src/services/finance/payout-evidence-shadow");
@@ -86,31 +90,63 @@ test("withdrawals reserve once, require distinct staff, and book manual evidence
     }
     assert.equal(await recordBoundStepUp({id:"maker",tokenHash:hashToken(tokens.get("maker")!),role:"financial_manager"},"totp"),true);
     assert.equal((await releaseEscrow(request("maker", { action: "approve" }), { params: Promise.resolve({ id: escrow.id }) }))?.status, 200);
-    const withdraw = (amount: number, cardId = card.id) => requestWithdrawal(request("s", { amount, cardId }));
+    // Specialist withdrawal CREATION was retired with the direct-payment
+    // model (supplementary mission #2): POST /api/specialists/me/withdrawals
+    // answers 410 and no new payout may be initiated from here. The staff
+    // payout journal below still processes HISTORICAL settlement records,
+    // so this helper seeds the exact transaction the retired route used to
+    // write (ledger row + pending settlement + payable reservation + shadow
+    // reservation) directly through the same services.
+    const seedWithdraw = async (amount: number) => {
+      try {
+        const result = await withRlsUserTransaction(db, { kind: "user", subject: "s" }, async (tx) => {
+          await lockPayableAccount(tx, "s");
+          const destination = card;
+          const gate = await withdrawalIdentityGate(tx, "s", destination.id, destination.iban!);
+          if (!gate.allowed) return { kind: "identity" as const };
+          if (captureShadowEnabled("mock") && !(await hasShadowPayoutBudget(tx, "s", BigInt(amount)))) {
+            return { kind: "insufficient" as const };
+          }
+          if (!(await walletService.hasAvailableBalance("s", amount, tx))) return { kind: "insufficient" as const };
+          const [ledger] = await tx.insert(schema.transactions).values({
+            userId: "s", amount: String(amount), commissionAmount: "0", settlementAmount: String(amount),
+            type: "settlement", method: "manual_settlement", status: "created",
+            description: "درخواست واریز مبلغ تسویه‌شده به شبا",
+          }).returning();
+          const [settlement] = await tx.insert(schema.settlements).values({
+            specialistId: "sp", transactionId: ledger.id, amount: String(amount), status: "pending",
+            currency: "TOMAN", amountMinor: amount, identityPayoutSnapshot: gate.snapshot,
+            bankInfo: {
+              bankName: destination.bankName, cardHolderName: destination.cardHolderName,
+              maskedPan: destination.maskedPan, iban: destination.iban, cardId: destination.id,
+            },
+          }).returning();
+          if (!(await walletService.reserveWithdrawal(settlement.id, "s", tx))) {
+            throw new Error("PAYABLE_WITHDRAWAL_RESERVE_FAILED");
+          }
+          if (captureShadowEnabled("mock")) await postShadowPayoutReservation(tx, settlement.id, destination.iban!);
+          return { kind: "ok" as const, id: settlement.id };
+        });
+        if (result.kind === "insufficient") return NextResponse.json({ error: "INSUFFICIENT_BALANCE" }, { status: 409 });
+        if (result.kind === "identity") return NextResponse.json({ error: "PAYOUT_IDENTITY_REQUIRED" }, { status: 409 });
+        return NextResponse.json({ success: true, data: { id: result.id } }, { status: 200 });
+      } catch {
+        return NextResponse.json({ error: "WITHDRAWAL_ERROR" }, { status: 500 });
+      }
+    };
+    const withdraw = (amount: number, _cardId = card.id) => seedWithdraw(amount);
     const decide = async (user: "maker" | "checker", id: string, action: string, providerReference?: unknown) => {
       const res = await processWithdrawal(request(user, { action, providerReference }), { params: Promise.resolve({ id }) });
       assert.ok(res);
       return res;
     };
 
-    assert.equal((await withdraw(50000.01)).status, 400);
-    assert.equal((await withdraw(50000, "bad-id")).status, 400);
-    process.env.KARIXO_MANAGED_RUNTIME="true";
-    try {
-      const blocked=await withdraw(50000);
-      assert.equal(blocked.status,409);
-      assert.equal((await blocked.json()).error,"PAYOUT_IDENTITY_REQUIRED");
-      assert.equal((await walletService.getBalance("s")).availableBalance,200000);
-      assert.deepEqual(await db.select().from(schema.settlements),[]);
-    } finally {delete process.env.KARIXO_MANAGED_RUNTIME;}
-    await pool.query(`CREATE FUNCTION karixo_finance_shadow.fail_reservation_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN RAISE EXCEPTION 'synthetic reservation failure'; END; $$;
-      CREATE TRIGGER fail_reservation_fixture BEFORE INSERT ON karixo_finance_shadow.payout_reservations
-      FOR EACH ROW EXECUTE FUNCTION karixo_finance_shadow.fail_reservation_fixture();`);
-    assert.equal((await withdraw(110000)).status, 500);
+    // The retired creation endpoint refuses every attempt with 410,
+    // regardless of payload validity — no new payout can be initiated here.
+    assert.equal((await requestWithdrawal(request("s", { amount: 50000.01, cardId: card.id }))).status, 410);
+    assert.equal((await requestWithdrawal(request("s", { amount: 50000, cardId: "bad-id" }))).status, 410);
     assert.equal((await walletService.getBalance("s")).availableBalance, 200000);
     assert.deepEqual(await db.select().from(schema.settlements), []);
-    await pool.query(`DROP TRIGGER fail_reservation_fixture ON karixo_finance_shadow.payout_reservations; DROP FUNCTION karixo_finance_shadow.fail_reservation_fixture();`);
     const attempts = await Promise.all([withdraw(110000), withdraw(110000)]);
     assert.deepEqual(attempts.map((a) => a.status).sort(), [200, 409]);
     const main = (await attempts.find((res) => res.ok)!.json()).data.id as string;

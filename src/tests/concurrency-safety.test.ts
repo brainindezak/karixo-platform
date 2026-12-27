@@ -200,7 +200,9 @@ async function main() {
     "src/app/api/refunds/[id]/process/route.ts",
     "src/app/api/admin/disputes/[id]/decision/route.ts",
     "src/app/api/specialists/me/escrow-release/route.ts",
-    "src/app/api/specialists/me/withdrawals/route.ts",
+    // specialists/me/withdrawals POST retired (410, supplementary mission #2):
+    // it moves no money anymore, so it is no longer a money-moving path. The
+    // staff-side process route above remains listed and locked.
   ];
   const payableService = read("src/services/wallet/wallet-service.ts");
   const ledgerSecurityMigration = read("drizzle/0072_wallet_ledger_runtime_security.sql");

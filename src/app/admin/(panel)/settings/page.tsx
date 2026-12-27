@@ -1,80 +1,106 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Save, Settings, DollarSign, Shield, ToggleLeft, Package } from "lucide-react";
+import { ArrowRight, Save, Settings, Info } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Tabs } from "@/components/ui/Tabs";
 import { showToast, ToastContainer } from "@/components/ui/Toast";
+import { authHeaders } from "@/components/auth/session";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
-interface ToggleRowProps {
-  label: string;
-  description: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
+interface SettingRow {
+  key: string;
+  value: unknown;
+  description: string | null;
+  category: string;
+  editable: boolean;
+  updatedAt: string | null;
 }
 
-function ToggleRow({ label, description, value, onChange }: ToggleRowProps) {
-  return (
-    <div className="flex items-center justify-between p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
-      <div className="flex-1">
-        <div className="font-bold text-xs sm:text-sm text-white">{label}</div>
-        <div className="text-[11px] text-zinc-400 mt-0.5">{description}</div>
-      </div>
-      <button
-        type="button"
-        onClick={() => {
-          playClickTick();
-          onChange(!value);
-        }}
-        aria-pressed={value}
-        aria-label={label}
-        className={`relative w-11 h-6 rounded-full transition-colors shrink-0 cursor-pointer ${value ? "bg-blue-600" : "bg-zinc-800"}`}
-      >
-        <span className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${value ? "right-1" : "right-6"}`} />
-      </button>
-    </div>
-  );
+interface EffectiveSetting {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  fallback: number | null;
+  storedValue: number | null;
+  effectiveValue: number | null;
+  updatedAt: string | null;
 }
+
+const KIND_HINTS: Record<string, string> = {
+  financial: "نرخ و سقف‌های زنده از «سیاست‌های تعرفه» خوانده می‌شوند؛ این ردیف مرجع تاریخی است.",
+  features: "قابلیت‌ها از «پرچم‌های قابلیت» مدیریت می‌شوند.",
+  verification: "فهرست مدارک از قاعده یکپارچه احراز هویت گرفته می‌شود.",
+};
 
 export default function AdminSettingsPage() {
-  const [activeTab, setActiveTab] = useState("general");
-  const [saving, setSaving] = useState(false);
+  const [rows, setRows] = useState<SettingRow[]>([]);
+  const [effective, setEffective] = useState<EffectiveSetting[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [savingKey, setSavingKey] = useState<string | null>(null);
 
-  const [general, setGeneral] = useState({
-    platformName: "کاریکسو",
-    supportPhone: "021-12345678",
-    supportEmail: "support@karixo.ir",
-    currency: "toman",
-  });
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/system-settings", { headers: authHeaders(), cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.success) {
+        setLoadError(data?.message || "دریافت تنظیمات انجام نشد");
+        return;
+      }
+      setLoadError(null);
+      setRows(data.data.rows || []);
+      const eff: EffectiveSetting[] = data.data.effective || [];
+      setEffective(eff);
+      setDrafts(Object.fromEntries(eff.map((e) => [e.key, String(e.effectiveValue ?? e.fallback ?? "")])));
+    } catch {
+      setLoadError("خطا در ارتباط با سرور");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const [financial, setFinancial] = useState({
-    prePaymentPercent: 100,
-    minTransactionAmount: 50000,
-    maxTransactionAmount: 100000000,
-    settlementDelayHours: 24,
-  });
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial settings fetch on mount
+  useEffect(() => { void load(); }, [load]);
 
-  const [features, setFeatures] = useState({
-    chatEnabled: true,
-    cashPaymentEnabled: false,
-    reviewsEnabled: true,
-    referralEnabled: true,
-    aiRecommendationEnabled: true,
-    urgentRequestsEnabled: true,
-  });
-
-  const save = () => {
-    setSaving(true);
+  const saveEffective = async (item: EffectiveSetting) => {
+    const value = Number(drafts[item.key]);
+    if (!Number.isInteger(value) || value < item.min || value > item.max) {
+      showToast("error", `مقدار «${item.label}» باید عدد صحیح بین ${item.min.toLocaleString("fa-IR")} تا ${item.max.toLocaleString("fa-IR")} باشد`);
+      return;
+    }
+    setSavingKey(item.key);
     playClickTick();
-    setTimeout(() => {
-      playSuccessChime();
-      showToast("success", "تنظیمات سیستمی با موفقیت ذخیره شد");
-      setSaving(false);
-    }, 700);
+    try {
+      const res = await fetch("/api/admin/system-settings", {
+        method: "PUT",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ key: item.key, value }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        playSuccessChime();
+        showToast("success", "تنظیم ذخیره شد");
+        await load();
+      } else {
+        showToast(
+          "error",
+          data?.error === "STEP_UP_REQUIRED"
+            ? "برای تغییر تنظیمات، ابتدا از تنظیمات امنیت حساب احراز مجدد کنید"
+            : data?.message || "خطا در ذخیره تنظیم",
+        );
+      }
+    } catch {
+      showToast("error", "خطا در ارتباط با سرور؛ مقدار ذخیره نشد");
+    } finally {
+      setSavingKey(null);
+    }
   };
+
+  const referenceRows = rows.filter((r) => !r.editable);
 
   return (
     <div className="min-h-screen bg-[#050507] text-white flex flex-col font-sans">
@@ -88,186 +114,104 @@ export default function AdminSettingsPage() {
               <span>پنل مدیریت</span>
             </Link>
             <span className="text-zinc-700">|</span>
-            <h1 className="font-bold text-sm text-white">پیکربندی و تنظیمات پلتفرم کاریکسو</h1>
+            <h1 className="font-bold text-sm text-white">تنظیمات سیستم</h1>
           </div>
-          <Button size="sm" onClick={save} loading={saving} className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl">
-            <Save size={14} className="ml-1" />
-            ذخیره تنظیمات
-          </Button>
+          <Settings size={18} className="text-zinc-500" />
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 flex-1 w-full space-y-6">
-        <Tabs
-          tabs={[
-            { id: "general", label: "عمومی", icon: <Settings size={14} /> },
-            { id: "financial", label: "مالی و تسویه", icon: <DollarSign size={14} /> },
-            { id: "features", label: "قابلیت‌ها و هوش مصنوعی", icon: <ToggleLeft size={14} /> },
-            { id: "security", label: "امنیت و نشست‌ها", icon: <Shield size={14} /> },
-          ]}
-          activeTab={activeTab}
-          onChange={(tab) => {
-            playClickTick();
-            setActiveTab(tab);
-          }}
-        >
-          {activeTab === "general" && (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4 pt-4">
-              <h3 className="font-bold text-sm text-white mb-2">اطلاعات و هویت برند پلتفرم</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Input
-                  label="نام رسمی پلتفرم"
-                  value={general.platformName}
-                  onChange={(e) => setGeneral({ ...general, platformName: e.target.value })}
-                  className="bg-zinc-950"
-                />
-                <div>
-                  <span id="currency-group-label" className="block text-xs font-bold text-zinc-200 mb-1.5">واحد پول پایه</span>
-                  <div className="flex gap-2" role="group" aria-labelledby="currency-group-label">
-                    <button
-                      type="button"
-                      onClick={() => setGeneral({ ...general, currency: "toman" })}
-                      className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition-all ${general.currency === "toman" ? "border-blue-500 bg-blue-500/15 text-white" : "border-zinc-800 bg-zinc-950 text-zinc-400"}`}
-                    >
-                      تومان (Toman)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setGeneral({ ...general, currency: "rial" })}
-                      className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition-all ${general.currency === "rial" ? "border-blue-500 bg-blue-500/15 text-white" : "border-zinc-800 bg-zinc-950 text-zinc-400"}`}
-                    >
-                      ریال (Rial)
-                    </button>
-                  </div>
-                </div>
-                <Input
-                  label="شماره تلفن تماس و پشتیبانی"
-                  value={general.supportPhone}
-                  onChange={(e) => setGeneral({ ...general, supportPhone: e.target.value })}
-                  dir="ltr"
-                  className="bg-zinc-950"
-                />
-                <Input
-                  label="پست الکترونیک رسمی پشتیبانی"
-                  value={general.supportEmail}
-                  onChange={(e) => setGeneral({ ...general, supportEmail: e.target.value })}
-                  type="email"
-                  dir="ltr"
-                  className="bg-zinc-950"
-                />
-              </div>
+      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full">
+        <div className="flex items-start gap-3 rounded-2xl border border-blue-500/25 bg-blue-500/[0.06] p-4">
+          <Info size={18} className="text-blue-400 shrink-0 mt-0.5" />
+          <p className="text-xs leading-relaxed text-zinc-300">
+            این صفحه فقط روی کلیدهایی اثر می‌گذارد که هنگام اجرا واقعاً از جدول تنظیمات خوانده می‌شوند (محدودیت رزرو و پنجره
+            آزادسازی وجه). کمیسیون و سقف‌های مالی از{" "}
+            <Link href="/admin/finance/fee-policies" className="underline text-blue-300 hover:text-blue-200">سیاست‌های تعرفه</Link>
+            {" "}و قابلیت‌ها از{" "}
+            <Link href="/admin/features" className="underline text-blue-300 hover:text-blue-200">پرچم‌های قابلیت</Link>
+            {" "}مدیریت می‌شوند؛ ردیف‌های مرجع زیر صرفاً برای مشاهده‌اند.
+          </p>
+        </div>
+
+        <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-5">
+          <h2 className="font-bold text-sm text-white">تنظیمات اجرایی رزرو</h2>
+
+          {loading ? (
+            <p className="text-xs text-zinc-400">در حال بارگذاری تنظیمات…</p>
+          ) : loadError ? (
+            <div className="space-y-3">
+              <p className="text-xs text-red-400">{loadError}</p>
+              <Button variant="outline" size="sm" className="text-xs border-zinc-800" onClick={() => { setLoading(true); void load(); }}>تلاش مجدد</Button>
             </div>
-          )}
-
-          {activeTab === "financial" && (
-            <div className="space-y-4 pt-4">
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
-                <h3 className="font-bold text-sm text-white mb-2">قوانین کمیسیون و پرداخت</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="flex flex-col justify-center gap-2 rounded-xl border border-zinc-800 bg-zinc-950 p-4">
-                    <span className="text-xs font-bold text-zinc-200">سیاست کمیسیون نسخه‌دار</span>
-                    <span className="text-[11px] text-zinc-400">نرخ جدید پایه ۵٪ است؛ نسخه‌های قبلی برای قراردادهای تاریخی حفظ می‌شوند.</span>
-                    <Link href="/admin/finance/fee-policies" className="text-xs font-bold text-blue-400 hover:text-blue-300">مدیریت سیاست‌ها و تاریخچه</Link>
-                  </div>
-                  <Input
-                    label="درصد پیش‌پرداخت پیش‌فرض سیاست خدمت (%)"
-                    type="number"
-                    value={financial.prePaymentPercent}
-                    onChange={(e) => setFinancial({ ...financial, prePaymentPercent: Number(e.target.value) })}
-                    hint="سیاست پرداخت هر خدمت می‌تواند کامل، مرحله‌ای یا پس از اتمام باشد"
-                    className="bg-zinc-950"
-                  />
+          ) : (
+            effective.map((item) => (
+              <div key={item.key} className="flex flex-col sm:flex-row sm:items-end gap-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
+                <div className="flex-1 min-w-0">
+                  <label htmlFor={`setting-${item.key}`} className="block text-xs font-bold text-zinc-200 mb-1">
+                    {item.label}
+                  </label>
+                  <p className="text-[11px] text-zinc-500" dir="ltr">{item.key}</p>
+                  <p className="text-[11px] text-zinc-500 mt-1">
+                    {item.storedValue === null
+                      ? `مقدار ذخیره‌شده‌ای نیست؛ پیش‌فرض سیستم: ${item.fallback?.toLocaleString("fa-IR") ?? "—"}`
+                      : `مقدار فعلی: ${item.storedValue.toLocaleString("fa-IR")}`}
+                  </p>
                 </div>
-              </div>
-
-              <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
-                <h3 className="font-bold text-sm text-white mb-2">سقف و کف مبالغ تراکنش</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:w-40">
                   <Input
-                    label="حداقل مبلغ سفارش (تومان)"
+                    id={`setting-${item.key}`}
                     type="number"
-                    value={financial.minTransactionAmount}
-                    onChange={(e) => setFinancial({ ...financial, minTransactionAmount: Number(e.target.value) })}
+                    inputMode="numeric"
+                    min={item.min}
+                    max={item.max}
+                    value={drafts[item.key] ?? ""}
+                    onChange={(e) => setDrafts((d) => ({ ...d, [item.key]: e.target.value }))}
                     dir="ltr"
-                    className="bg-zinc-950"
-                  />
-                  <Input
-                    label="حداکثر سقف سفارش (تومان)"
-                    type="number"
-                    value={financial.maxTransactionAmount}
-                    onChange={(e) => setFinancial({ ...financial, maxTransactionAmount: Number(e.target.value) })}
-                    dir="ltr"
-                    className="bg-zinc-950"
                   />
                 </div>
-                <Input
-                  label="مدت زمان تاخیر در تسویه خودکار (ساعت)"
-                  type="number"
-                  value={financial.settlementDelayHours}
-                  onChange={(e) => setFinancial({ ...financial, settlementDelayHours: Number(e.target.value) })}
-                  hint="بازه زمانی فرصت بررسی کیفیت پیش از تسویه نهایی پایا"
-                  className="bg-zinc-950"
-                />
+                <Button
+                  size="sm"
+                  loading={savingKey === item.key}
+                  disabled={savingKey !== null || Number(drafts[item.key]) === item.storedValue}
+                  onClick={() => void saveEffective(item)}
+                  className="bg-blue-600 hover:bg-blue-500 text-xs font-bold rounded-xl"
+                >
+                  <Save size={14} className="ml-1" />
+                  ذخیره
+                </Button>
               </div>
-            </div>
+            ))
           )}
+          <p className="text-[11px] text-zinc-500 leading-relaxed">
+            تغییر این تنظیمات با احراز مجدد و ثبت در لاگ ممیزی انجام می‌شود و روی رزروهای جدید اثر دارد؛ قراردادهای جاری از مقادیر ثبت‌شده در زمان خودشان پیروی می‌کنند.
+          </p>
+        </section>
 
-          {activeTab === "features" && (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-3 pt-4">
-              <h3 className="font-bold text-sm text-white mb-2">مدیریت ماژول‌ها و هوش مصنوعی</h3>
-              <ToggleRow
-                label="پیام‌رسان امن و چت درون‌برنامه"
-                description="امکان تبادل پیام بین کارفرما و متخصص"
-                value={features.chatEnabled}
-                onChange={(v) => setFeatures({ ...features, chatEnabled: v })}
-              />
-              <ToggleRow
-                label="سیستم نظرات و امتیازدهی چندبعدی"
-                description="امکان ثبت نظر پس از اتمام پروژه"
-                value={features.reviewsEnabled}
-                onChange={(v) => setFeatures({ ...features, reviewsEnabled: v })}
-              />
-              <ToggleRow
-                label="ایجنت هوش مصنوعی زنده و تطبیق هوشمند"
-                description="پشتیبانی ۲۴ ساعته و تطبیق اتوماتیک متخصصان با سفارشات"
-                value={features.aiRecommendationEnabled}
-                onChange={(v) => setFeatures({ ...features, aiRecommendationEnabled: v })}
-              />
-              <ToggleRow
-                label="درخواست‌های فوری (زیر ۲۴ ساعت)"
-                description="امکان ثبت سفارشات با اولویت بالا در بازار"
-                value={features.urgentRequestsEnabled}
-                onChange={(v) => setFeatures({ ...features, urgentRequestsEnabled: v })}
-              />
-            </div>
+        <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4">
+          <h2 className="font-bold text-sm text-white">ردیف‌های مرجع تنظیمات</h2>
+          {loading ? (
+            <p className="text-xs text-zinc-400">در حال بارگذاری…</p>
+          ) : referenceRows.length === 0 && !loadError ? (
+            <p className="text-xs text-zinc-500">ردیفی در جدول تنظیمات ثبت نشده است.</p>
+          ) : (
+            <ul className="space-y-2">
+              {referenceRows.map((row) => (
+                <li key={row.key} className="rounded-2xl border border-zinc-800 bg-zinc-950 p-4">
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <span className="text-xs font-bold text-zinc-200">{row.description || row.key}</span>
+                    <span className="text-[10px] text-zinc-500" dir="ltr">{row.key}</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-1 break-all">
+                    {Array.isArray(row.value) ? row.value.join("، ") : String(row.value)}
+                  </p>
+                  {KIND_HINTS[row.category] && (
+                    <p className="text-[11px] text-zinc-500 mt-1">{KIND_HINTS[row.category]}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
           )}
-
-          {activeTab === "security" && (
-            <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 sm:p-8 space-y-4 pt-4">
-              <h3 className="font-bold text-sm text-white mb-2">تنظیمات امنیت، احراز هویت و نشست‌ها</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <Input
-                  label="حداکثر تلاش ورود ناموفق"
-                  type="number"
-                  defaultValue={5}
-                  className="bg-zinc-950"
-                />
-                <Input
-                  label="مدت انقضای نشست امن (دقیقه)"
-                  type="number"
-                  defaultValue={60}
-                  className="bg-zinc-950"
-                />
-                <Input
-                  label="مدت اعتبار کد پیامک OTP (ثانیه)"
-                  type="number"
-                  defaultValue={120}
-                  className="bg-zinc-950"
-                />
-              </div>
-            </div>
-          )}
-        </Tabs>
+        </section>
       </main>
     </div>
   );

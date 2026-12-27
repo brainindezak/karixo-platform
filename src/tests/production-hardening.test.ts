@@ -400,7 +400,14 @@ async function main() {
     !requestSrc.includes("OTP_UNCONFIGURED") && !verifySrc.includes("OTP_UNCONFIGURED")
   );
 
-  const deleteSrc = read("src/app/api/users/profile/delete/route.ts");
+  // Deletion pipeline lives in the shared core (self + Super-Admin callers);
+  // the self-service route is a thin wrapper that must delegate to it.
+  const deleteSrc = read("src/app/api/_lib/account-deletion.ts");
+  const deleteRouteSrc = read("src/app/api/users/profile/delete/route.ts");
+  check(
+    "self-service delete delegates to the shared deletion pipeline",
+    deleteRouteSrc.includes("performAccountDeletion") && deleteRouteSrc.includes('anonymizeMode: "self"')
+  );
   check(
     "account delete inspects specialist-owned selected requests",
     deleteSrc.includes("selectedSpecialistId")

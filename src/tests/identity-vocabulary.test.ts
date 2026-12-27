@@ -117,7 +117,9 @@ const RAW_COMPARE_ALLOWLIST: Record<string, string> = {
   // `specialist_bank_cards.verification_status` — a BANK CARD's review state,
   // an entirely different column with a different lifecycle. Not identity.
   "src/app/specialist/bank-cards/page.tsx": "bank-card status",
-  "src/app/specialist/earnings/page.tsx": "bank-card status",
+  // earnings/page.tsx exemption removed (supplementary mission #2): the
+  // withdrawal UI and its bank-card fetch are gone with direct payment, so
+  // the page no longer compares any bank-card status.
 };
 
 /**

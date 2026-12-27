@@ -23,6 +23,7 @@ import { createSession, getSessionToken } from "@/app/api/_lib/session-manager";
 import { authHeaders, getStoredToken } from "@/components/auth/session";
 import { existsSync } from "node:fs";
 import { CURRENT_TERMS_VERSION } from "@/core/legal/terms";
+import { isCommissionLockExemptPath, isCommissionLockExemptPage } from "@/app/api/_lib/commission-lock";
 import { POST as otpVerify } from "@/app/api/auth/otp/verify/route";
 import { POST as otpRequest } from "@/app/api/auth/otp/request/route";
 import { POST as recoveryVerify } from "@/app/api/auth/recovery/verify/route";
@@ -106,6 +107,37 @@ async function main() {
     check(
       "complete specialist → dashboard",
       resolvePostAuthDestination({ role: "specialist", specialistOnboardingComplete: true }) === "/specialist/dashboard"
+    );
+
+    // ── 1b. Commission page lock: DB-state basis, no flash, no stale cache ──
+    // The debtor must be redirected BEFORE any protected page renders. The
+    // lock basis is PostgreSQL state (issued/overdue invoices only — paid,
+    // voided or merely attempted payments never lock), enforced in the root
+    // layout ahead of {children}, and the router cache never serves a stale
+    // payload across the lock boundary (staleTimes 0), so the lock lifts in
+    // the same session the moment verified payment settles.
+    check("commission page itself is lock-exempt", isCommissionLockExemptPage("/specialist/commission"));
+    check("commission sub-pages are lock-exempt", isCommissionLockExemptPage("/specialist/commission/history"));
+    check("specialist dashboard is NOT lock-exempt", !isCommissionLockExemptPage("/specialist/dashboard"));
+    check("specialist projects are NOT lock-exempt", !isCommissionLockExemptPage("/specialist/projects/abc"));
+    check("lookalike prefix is NOT lock-exempt", !isCommissionLockExemptPage("/specialist/commissionXYZ"));
+    check("commission invoice API stays reachable while locked", isCommissionLockExemptPath("/api/specialists/me/commission-invoices"));
+    check("commission callback stays reachable while locked", isCommissionLockExemptPath("/api/payments/commission/callback"));
+    check("support tickets stay reachable while locked", isCommissionLockExemptPath("/api/tickets"));
+    check("ordinary APIs are NOT lock-exempt", !isCommissionLockExemptPath("/api/requests"));
+    const lockSrc = readFileSync(join(process.cwd(), "src/app/api/_lib/commission-lock.ts"), "utf8");
+    check(
+      "lock basis is issued|overdue invoices only (paid/void never lock)",
+      lockSrc.includes('inArray(commissionInvoices.status, ["issued", "overdue"])')
+    );
+    const layoutSrc = readFileSync(join(process.cwd(), "src/app/layout.tsx"), "utf8");
+    const guardAt = layoutSrc.indexOf("await enforceSpecialistCommissionPageLock();");
+    const childrenAt = layoutSrc.indexOf("{children}", layoutSrc.indexOf("RootLayout"));
+    check("root layout enforces the commission lock BEFORE rendering children (no content flash)", guardAt > 0 && childrenAt > guardAt);
+    const nextConfigSrc = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
+    check(
+      "router cache disabled so soft navigation re-checks the lock server-side",
+      /staleTimes:\s*\{[^}]*dynamic:\s*0[^}]*static:\s*0/.test(nextConfigSrc)
     );
 
     check("client CAN enter client path", canRoleAccessPath("client", "/client/dashboard"));

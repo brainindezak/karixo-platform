@@ -157,14 +157,16 @@ export function useReadMessagesMutation(userId: string) {
 // ── Pure optimistic helpers (unit-tested) ──────────────────────────────────
 
 export function buildOptimisticMessage(
-  input: { conversationId: string; content: string; attachment?: { id: string; type: string } },
+  input: { conversationId: string; content: string; attachment?: { id: string; type: string; previewUrl?: string } },
   senderId: string | null
 ): ChatMessage {
   return {
     id: `tmp_${crypto.randomUUID()}`,
     senderId: senderId || "unknown",
     content: input.content,
-    attachmentUrl: null,
+    // Render the local preview (blob URL from the picked file) immediately;
+    // the settled refetch replaces it with the authorized attachment path.
+    attachmentUrl: input.attachment?.previewUrl ?? null,
     attachmentType: input.attachment?.type ?? null,
     createdAt: new Date().toISOString(),
     isRead: false,
@@ -185,7 +187,7 @@ export interface SendMessageInput {
   conversationId: string;
   clientMessageId?: string;
   content: string;
-  attachment?: { id: string; type: string };
+  attachment?: { id: string; type: string; previewUrl?: string };
 }
 
 export interface SendMessageResult {

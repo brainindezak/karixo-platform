@@ -6,7 +6,7 @@ import { withStaffAccess } from "../../../../_lib/authorization";
 import { requireRecentStepUp } from "../../../../_lib/step-up";
 import { logActivity } from "../../../../_lib/activity";
 import { isUuid } from "@/core/validation/identifiers";
-import { maybeArchivePendingConversation } from "../../../../_lib/chat-archive";
+import { archiveConversationForCompletion, maybeArchivePendingConversation } from "../../../../_lib/chat-archive";
 
 const nonFinancialStates = new Set(["created", "waiting_for_offers", "offers_received", "specialist_selected", "waiting_payment", "cancelled"]);
 const closableDisputeStates = new Set(["opened", "under_review", "waiting_evidence", "evidence_requested", "decision_pending"]);
@@ -67,6 +67,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
          LIMIT 5`)).rows as Array<{ id?: string }>;
       for (const c of convRows) {
         if (typeof c.id === "string" && c.id) await maybeArchivePendingConversation(tx, c.id);
+      }
+      // A project that reached a terminal state THROUGH the dispute (never
+      // passed a completion hook, so no pendingArchive was recorded) is
+      // archived now that the last open case is closed. The helper itself
+      // defers while any other dispute remains open.
+      if (request.status === "cancelled" || request.status === "settled") {
+        await archiveConversationForCompletion(tx, {
+          requestId: linked.requestId,
+          reason: "dispute_closed",
+        });
       }
       return { kind: "closed" as const, requestId: linked.requestId };
     });
