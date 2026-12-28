@@ -6,14 +6,16 @@ import { authHeaders } from "@/components/auth/session";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Alert } from "@/components/ui/Alert";
+import { CardSkeleton } from "@/components/ui/Skeleton";
 import {
-  ShieldCheck, Award, Star, Briefcase, CheckCircle, Clock, XCircle,
+  ShieldCheck, Award, Star, CheckCircle, Clock, XCircle,
   Camera, Image as ImageIcon, FileText, User, Sparkles, ArrowLeft,
+  BadgeCheck, AlertTriangle, Scale, Briefcase,
 } from "lucide-react";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import { uploadImageDetailed } from "@/core/utils/image";
 import { SpecialistOnboardingVerification } from "../verification/SpecialistOnboardingVerification";
-import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
+import type { VerificationPolicy, VerificationPolicyRequirement } from "@/core/trust/verificationPolicy";
 
 interface TrustComponent { points: number; max: number; done: boolean; detailFa: string; source: string }
 type PhotoState = { id: string; photoKind: string; status: string; rejectionReason: string | null; submittedAt: string; reviewedAt: string | null; fileUrl: string } | null;
@@ -37,6 +39,35 @@ interface TrustData {
   trustScore: number;
 }
 
+interface QualService {
+  serviceId: string;
+  serviceSlug: string;
+  serviceName: string;
+  categoryName: string | null;
+  claimActive: boolean;
+  serviceRegistration?: { configured: boolean; deliveryModes: string[] };
+  risk: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | null;
+  riskLabelFa: string | null;
+  requiresLicense: boolean;
+  evidenceHints: string[];
+  status: string;
+  statusLabelFa: string;
+  qualified: boolean;
+  eligibilityCode: string;
+  nextActionFa: string;
+  expiresAt: string | null;
+  reviewNote: string | null;
+}
+
+interface QualData {
+  identity: { approved: boolean; licenseApproved: boolean };
+  summary: {
+    totalServices: number; approved: number; pending: number; reviewRequired: number;
+    rejected: number; suspended: number; needsLicense: number; unconfiguredServices: number; actionRequired: number;
+  };
+  services: QualService[];
+}
+
 const COMPONENT_LABELS: Record<string, string> = {
   identity: "استعلام هویت (شاهکار + اطلاعات هویتی)",
   profilePhoto: "عکس پروفایل تاییدشده",
@@ -48,12 +79,17 @@ const COMPONENT_LABELS: Record<string, string> = {
   activitySettings: "تنظیمات فعالیت (خدمت + حالت ارائه)",
 };
 
-const DOC_LABELS_FA: Record<string, string> = {
-  ...(DOCUMENT_LABEL_FA as Record<string, string>),
-  education: "مدرک تحصیلی",
-  experience: "مدرک سابقه",
-  business: "پروانه کسب",
-};
+/**
+ * امتیاز اعتماد طبق ساختار جدید صفحه طبقه‌بندی می‌شود — همان کلیدها و وزن‌های
+ * سرور، فقط در چهار گروه خوانا: هویت / صلاحیت خدمت و مدارک / رزومه و
+ * نمونه‌کار / پروفایل و فعالیت.
+ */
+const SCORE_GROUPS: { titleFa: string; keys: string[] }[] = [
+  { titleFa: "احراز هویت", keys: ["identity", "personalPhoto"] },
+  { titleFa: "صلاحیت خدمت، مدارک و سابقه", keys: ["documents", "experience"] },
+  { titleFa: "رزومه و نمونه‌کار", keys: ["introduction", "portfolio"] },
+  { titleFa: "پروفایل و تنظیمات فعالیت", keys: ["profilePhoto", "activitySettings"] },
+];
 
 function ReviewBadge({ status }: { status: string }) {
   if (status === "approved") return <Badge variant="success" size="sm"><CheckCircle size={11} /> تایید شده</Badge>;
@@ -61,19 +97,158 @@ function ReviewBadge({ status }: { status: string }) {
   return <Badge variant="warning" size="sm"><Clock size={11} /> در انتظار بررسی</Badge>;
 }
 
-export default function SpecialistTrustCenter() {
+type LicenseDocState = { status: string; rejectionReason: string | null } | null;
+
+/**
+ * کادر «مجوز الزامی خدمت» — فقط وقتی خدمت انتخاب‌شده طبق طبقه‌بندی/سطح‌بندی
+ * نیازمند مجوز قانونی است نمایش داده می‌شود و در پایان مراحل هویت، قبل از
+ * بارگذاری عکس پرسنلی قرار می‌گیرد.
+ */
+function LicenseRequiredBox({
+  services, licenseDoc, licenseApproved, busy, onUpload,
+}: {
+  services: QualService[];
+  licenseDoc: LicenseDocState;
+  licenseApproved: boolean;
+  busy: string | null;
+  onUpload: (documentType: "license" | "certificate", file: File) => void;
+}) {
+  const licensed = services.filter((s) => s.requiresLicense);
+  if (licensed.length === 0) return null;
+
+  const names = [...new Set(licensed.map((s) => s.serviceName))].join("، ");
+  const approved = licenseApproved || licenseDoc?.status === "approved";
+  const pending = !approved && licenseDoc?.status === "pending";
+  const rejected = !approved && !pending && licenseDoc?.status === "rejected";
+
+  return (
+    <section
+      aria-labelledby="service-license-title"
+      className={`rounded-3xl border-2 p-6 space-y-4 ${
+        approved
+          ? "border-emerald-500/40 bg-emerald-500/10"
+          : "border-amber-500/50 bg-amber-500/10"
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <h2 id="service-license-title" className="text-base font-black flex items-center gap-2">
+          <Scale size={18} className={approved ? "text-emerald-300" : "text-amber-300"} />
+          مجوز قانونی خدمت
+        </h2>
+        {approved ? (
+          <Badge variant="success" size="sm"><CheckCircle size={11} /> مجوز تایید شده</Badge>
+        ) : (
+          <Badge variant="danger" size="sm">الزامی</Badge>
+        )}
+      </div>
+      <p className={`text-xs leading-7 ${approved ? "text-emerald-100" : "text-amber-100"}`}>
+        خدمت انتخاب‌شدهٔ شما «{names}» طبق طبقه‌بندی و سطح‌بندی کاریکسو در ردهٔ
+        فعالیت‌های دارای مجوز قانونی قرار می‌گیرد. برای ثبت صلاحیت این خدمت،
+        تصویر پروانه کسب یا مجوز قانونی معتبر خود را بارگذاری کنید؛ پس از بررسی
+        و تأیید کارشناس، صلاحیت خدمت شما فعال می‌شود و می‌توانید آن را در بخش
+        «صلاحیت خدمات» همین صفحه پیگیری کنید.
+      </p>
+      {approved && (
+        <p className="text-xs font-bold text-emerald-200 flex items-center gap-1.5">
+          <CheckCircle size={14} /> مجوز قانونی شما تایید شده است؛ صلاحیت خدمت در بخش پایین همین صفحه قابل مشاهده است.
+        </p>
+      )}
+      {pending && (
+        <p className="text-xs font-bold text-amber-200 flex items-center gap-1.5">
+          <Clock size={14} /> مجوز ارسالی شما در صف بررسی کارشناس است؛ نتیجه پس از بررسی در همین بخش نمایش داده می‌شود.
+        </p>
+      )}
+      {rejected && licenseDoc?.rejectionReason && (
+        <Alert tone="danger" title="مجوز قبلی تایید نشد">
+          دلیل: {licenseDoc.rejectionReason} — تصویر اصلاح‌شدهٔ پروانه یا مجوز معتبر را دوباره بارگذاری کنید.
+        </Alert>
+      )}
+      {!approved && !pending && (
+        <div className="flex gap-2 flex-wrap items-center">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-amber-500 hover:bg-amber-400 text-zinc-950 px-4 py-2.5 text-xs font-black">
+            <FileText size={14} />
+            {busy === "doc:license" ? "در حال ثبت…" : rejected ? "بارگذاری دوبارهٔ مجوز قانونی" : "بارگذاری پروانه / مجوز قانونی"}
+            <input
+              type="file"
+              aria-label="بارگذاری پروانه یا مجوز قانونی خدمت (الزامی)"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              className="hidden"
+              disabled={busy === "doc:license"}
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) onUpload("license", f); e.target.value = ""; }}
+            />
+          </label>
+          <span className="text-[11px] text-amber-200/80">تصویر واضح پروانه کسب یا مجوز معتبر — JPEG، PNG، WebP یا PDF تا ۵ مگابایت</span>
+        </div>
+      )}
+      {!approved && (
+        <div className="flex gap-2 flex-wrap items-center border-t border-amber-500/20 pt-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-amber-500/40 px-3.5 py-2 text-[11px] font-bold text-amber-100 hover:bg-amber-500/10">
+            <BadgeCheck size={13} />
+            {busy === "doc:certificate" ? "در حال ثبت…" : "افزودن گواهینامه تخصصی (اختیاری)"}
+            <input
+              type="file"
+              aria-label="بارگذاری گواهینامه تخصصی (اختیاری)"
+              accept="image/jpeg,image/png,image/webp,application/pdf"
+              className="hidden"
+              disabled={busy === "doc:certificate"}
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) onUpload("certificate", f); e.target.value = ""; }}
+            />
+          </label>
+          <span className="text-[11px] text-amber-200/70">گواهینامهٔ تخصصی مرتبط، امتیاز اعتماد بیشتری می‌سازد.</span>
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface EvidenceTarget {
+  href: string;
+  labelFa: string;
+  descriptionFa: string;
+  statusSurfaceOnly: boolean;
+}
+
+function evidenceTarget(evidence: VerificationPolicyRequirement): EvidenceTarget {
+  if (evidence.kind === "history") {
+    return {
+      href: "/specialist/profile",
+      labelFa: "تکمیل سابقه در پروفایل",
+      descriptionFa: "سابقهٔ کاری و سال‌های تجربه در بخش پروفایل ثبت می‌شود.",
+      statusSurfaceOnly: false,
+    };
+  }
+  if (evidence.key.startsWith("portfolio:")) {
+    return {
+      href: "/specialist/profile",
+      labelFa: "افزودن نمونه‌کار در پروفایل",
+      descriptionFa: "نمونه‌کارها در بخش پروفایل افزوده می‌شوند.",
+      statusSurfaceOnly: false,
+    };
+  }
+  return {
+    href: "#competency",
+    labelFa: "بررسی وضعیت تاییدیه",
+    descriptionFa: "این مورد اختیاری است و در صورت وجود، در بررسی کارشناسی ثبت می‌شود.",
+    statusSurfaceOnly: true,
+  };
+}
+
+function competencyBadgeVariant(svc: QualService): "success" | "warning" | "danger" | "info" | "default" {
+  if (svc.qualified) return "success";
+  if (svc.eligibilityCode === "LICENSE_REQUIRED" || svc.eligibilityCode === "LICENSE_EXPIRED") return "danger";
+  if (svc.status === "rejected" || svc.status === "suspended") return "danger";
+  if (svc.status === "pending" || svc.status === "review_required") return "warning";
+  return "default";
+}
+
+export default function SpecialistIdentityPage() {
   const [data, setData] = useState<TrustData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [quals, setQuals] = useState<QualData | null>(null);
+  const [evidenceRequirements, setEvidenceRequirements] = useState<VerificationPolicy["evidenceRequirements"] | null>(null);
+  const [qualsLoading, setQualsLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-
-  // Portfolio form
-  const [pfTitle, setPfTitle] = useState("");
-  const [pfDesc, setPfDesc] = useState("");
-  const [pfFile, setPfFile] = useState<File | null>(null);
-  // Introduction form
-  const [bio, setBio] = useState("");
-  const [expYears, setExpYears] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -84,22 +259,25 @@ export default function SpecialistTrustCenter() {
     finally { setLoading(false); }
   }, []);
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial server fetch on mount
-  useEffect(() => { void load(); }, [load]);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const res = await fetch("/api/specialists/me", { headers: authHeaders(), cache: "no-store" });
-        const json = await res.json();
-        const p = json?.data?.profile ?? json?.data;
-        if (p) {
-          if (typeof p.bio === "string") setBio(p.bio);
-          if (p.experienceYears != null) setExpYears(String(p.experienceYears));
-        }
-      } catch { /* optional prefill */ }
-    })();
+  const loadQuals = useCallback(async () => {
+    try {
+      const res = await fetch("/api/specialists/me/qualifications", { headers: authHeaders(), cache: "no-store" });
+      const json = await res.json().catch(() => null);
+      if (json?.success) setQuals(json.data as QualData);
+    } catch { /* competency section shows its own fallback */ }
+    finally { setQualsLoading(false); }
+    // Per-service evidence requirements (history / portfolio / references)
+    // come from the same server-derived policy the documents use.
+    try {
+      const res = await fetch("/api/specialists/me", { headers: authHeaders(), cache: "no-store" });
+      const json = await res.json().catch(() => null);
+      const evidence = json?.data?.verificationPolicy?.evidenceRequirements;
+      if (Array.isArray(evidence)) setEvidenceRequirements(evidence as VerificationPolicy["evidenceRequirements"]);
+    } catch { /* evidence block stays hidden on failure */ }
   }, []);
+
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- initial server fetch on mount
+  useEffect(() => { void load(); void loadQuals(); }, [load, loadQuals]);
 
   const uploadProfilePhoto = async (file: File) => {
     setBusy("profile-photo"); setMessage(null);
@@ -117,28 +295,7 @@ export default function SpecialistTrustCenter() {
     finally { setBusy(null); }
   };
 
-  const submitPortfolio = async () => {
-    setBusy("portfolio"); setMessage(null);
-    try {
-      let imageUrl: string | null = null;
-      if (pfFile) {
-        const uploaded = await uploadImageDetailed(pfFile, "portfolio", authHeaders);
-        imageUrl = uploaded.url;
-        if (!imageUrl) { setMessage(uploaded.message || "بارگذاری تصویر نمونه‌کار انجام نشد."); return; }
-      }
-      const res = await fetch("/api/specialists/me/portfolio", {
-        method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ title: pfTitle.trim(), description: pfDesc.trim() || null, imageUrl }),
-      });
-      const body = await res.json().catch(() => ({}));
-      setMessage(res.ok ? "نمونه‌کار ثبت شد و پس از بررسی منتشر می‌شود." : body.message || "ثبت نمونه‌کار انجام نشد.");
-      if (res.ok) { setPfTitle(""); setPfDesc(""); setPfFile(null); }
-      await load();
-    } catch { setMessage("خطا در ثبت نمونه‌کار؛ دوباره تلاش کنید."); }
-    finally { setBusy(null); }
-  };
-
-  const uploadDocument = async (documentType: string, file: File) => {
+  const uploadServiceDocument = async (documentType: "license" | "certificate", file: File) => {
     setBusy(`doc:${documentType}`); setMessage(null);
     try {
       const { url, message: uploadMessage } = await uploadImageDetailed(file, "verification", authHeaders);
@@ -148,28 +305,18 @@ export default function SpecialistTrustCenter() {
         body: JSON.stringify({ documentType, fileUrl: url }),
       });
       const body = await res.json().catch(() => ({}));
-      setMessage(res.ok ? "مدرک ثبت شد و در صف بررسی قرار گرفت." : body.message || "ثبت مدرک انجام نشد.");
-      await load();
+      setMessage(res.ok
+        ? documentType === "license"
+          ? "مجوز قانونی ثبت شد و برای بررسی کارشناس در صف قرار گرفت؛ نتیجه در همین بخش نمایش داده می‌شود."
+          : "گواهینامه ثبت شد و در صف بررسی قرار گرفت."
+        : body.message || "ثبت مدرک انجام نشد.");
+      await Promise.all([load(), loadQuals()]);
     } catch { setMessage("خطا در ثبت مدرک؛ دوباره تلاش کنید."); }
     finally { setBusy(null); }
   };
 
-  const saveIntroduction = async () => {
-    setBusy("intro"); setMessage(null);
-    try {
-      const res = await fetch("/api/specialists/me", {
-        method: "PATCH", headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ bio: bio.trim(), experienceYears: expYears.trim() ? Number(expYears) : undefined }),
-      });
-      const body = await res.json().catch(() => ({}));
-      setMessage(res.ok ? "معرفی حرفه‌ای ذخیره شد." : body.message || "ذخیره انجام نشد.");
-      await load();
-    } catch { setMessage("خطا در ذخیره معرفی؛ دوباره تلاش کنید."); }
-    finally { setBusy(null); }
-  };
-
   if (loading) {
-    return <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center text-xs text-zinc-400">در حال دریافت مرکز اعتماد…</div>;
+    return <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center text-xs text-zinc-400">در حال دریافت اطلاعات احراز هویت…</div>;
   }
   if (!data) {
     return (
@@ -183,6 +330,10 @@ export default function SpecialistTrustCenter() {
   const score = data.professionalTrust.score;
   const components = data.professionalTrust.breakdown?.components ?? {};
   const profilePhoto = data.photos.profile;
+  const licensedServices = (quals?.services ?? []).filter((s) => s.requiresLicense);
+  const latestLicenseDoc = data.documents.find((d) => d.documentType === "license") ?? null;
+  const approvedPortfolio = data.portfolio.filter((p) => p.reviewStatus === "approved").length;
+  const approvedDocuments = data.documents.filter((d) => d.status === "approved").length;
 
   return (
     <div className="min-h-screen bg-[#050507] text-white" dir="rtl">
@@ -190,16 +341,21 @@ export default function SpecialistTrustCenter() {
         <header className="space-y-2">
           <h1 className="text-xl font-black flex items-center gap-2">
             <ShieldCheck className="text-emerald-400" size={22} />
-            مرکز اعتماد و اعتبار حرفه‌ای
+            احراز هویت و صلاحیت خدمت
           </h1>
           <p className="text-sm leading-7 text-zinc-400">
-            فعالیت شما همین حالا آزاد است و هیچ‌یک از مراحل پایین مانع کارتان نیست؛ هر مرحله‌ای که تکمیل کنید فقط امتیاز و برچسب اعتماد بیشتری می‌سازد.
+            این صفحه مرحلهٔ بعد از انتخاب خدمت و نحوهٔ ارائه است: هویت شما با استعلام
+            شاهکار و اطلاعات هویتی تأیید می‌شود، صلاحیت هر خدمت و مجوز قانونی لازم
+            برای آن مشخص می‌گردد و امتیاز اعتماد حرفه‌ای‌تان ساخته می‌شود. رزومه،
+            معرفی و نمونه‌کارها در{" "}
+            <Link href="/specialist/profile" className="font-bold text-emerald-300 hover:underline">پروفایل متخصص</Link>{" "}
+            تکمیل می‌شوند.
           </p>
         </header>
 
         {message && <Alert tone="info" title={message} />}
 
-        {/* Score + breakdown */}
+        {/* Score + grouped breakdown */}
         <section className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -211,24 +367,36 @@ export default function SpecialistTrustCenter() {
           <div className="h-2.5 rounded-full bg-zinc-800 overflow-hidden" role="progressbar" aria-label="امتیاز اعتماد حرفه‌ای" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100}>
             <div className="h-full bg-gradient-to-l from-emerald-400 to-cyan-400 transition-all" style={{ width: `${score}%` }} />
           </div>
-          <ul className="space-y-2.5">
-            {Object.entries(COMPONENT_LABELS).map(([key, label]) => {
-              const c = components[key];
-              if (!c) return null;
+          <div className="space-y-4">
+            {SCORE_GROUPS.map((group) => {
+              const members = group.keys.map((key) => ({ key, c: components[key] })).filter((m) => m.c);
+              if (members.length === 0) return null;
+              const subtotal = members.reduce((sum, m) => sum + (m.c?.points ?? 0), 0);
+              const max = members.reduce((sum, m) => sum + (m.c?.max ?? 0), 0);
               return (
-                <li key={key} className="flex items-start justify-between gap-3 text-xs">
-                  <span className="flex items-center gap-2">
-                    {c.done ? <CheckCircle size={14} className="text-emerald-400 shrink-0" /> : <Clock size={14} className="text-zinc-500 shrink-0" />}
-                    <span>
-                      <span className="font-bold text-zinc-200">{label}</span>
-                      <span className="block text-zinc-500 mt-0.5 leading-relaxed">{c.detailFa}</span>
-                    </span>
-                  </span>
-                  <span className="shrink-0 font-bold text-zinc-300">{c.points} از {c.max}</span>
-                </li>
+                <div key={group.titleFa} className="space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="text-xs font-black text-zinc-200">{group.titleFa}</h3>
+                    <span className="text-[11px] font-bold text-zinc-400">{subtotal} از {max}</span>
+                  </div>
+                  <ul className="space-y-2.5">
+                    {members.map(({ key, c }) => (
+                      <li key={key} className="flex items-start justify-between gap-3 text-xs">
+                        <span className="flex items-center gap-2">
+                          {c!.done ? <CheckCircle size={14} className="text-emerald-400 shrink-0" /> : <Clock size={14} className="text-zinc-500 shrink-0" />}
+                          <span>
+                            <span className="font-bold text-zinc-200">{COMPONENT_LABELS[key] ?? key}</span>
+                            <span className="block text-zinc-500 mt-0.5 leading-relaxed">{c!.detailFa}</span>
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-bold text-zinc-300">{c!.points} از {c!.max}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               );
             })}
-          </ul>
+          </div>
           {data.professionalTrust.tags.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1">
               {data.professionalTrust.tags.map((t) => (
@@ -258,25 +426,191 @@ export default function SpecialistTrustCenter() {
           </section>
         )}
 
-        {/* Identity inquiries (automatic api.ir) */}
+        {/* Identity inquiries + mandatory license box + personnel photo */}
         <section id="identity" className="space-y-3 scroll-mt-24">
-          <h2 className="text-base font-bold flex items-center gap-2"><User size={17} className="text-emerald-400" /> استعلام هویت (خودکار — بدون نیاز به بررسی ادمین)</h2>
+          <h2 className="text-base font-bold flex items-center gap-2"><User size={17} className="text-emerald-400" /> احراز هویت (خودکار — بدون نیاز به بررسی ادمین)</h2>
           <p className="text-[11px] leading-relaxed text-zinc-500">
             نتیجهٔ موفق شاهکار و اطلاعات هویتی مستقیم و خودکار از api.ir ثبت می‌شود و برچسب «هویت تایید شده» می‌گیرید؛ خطای فنی فقط یعنی «بعداً دوباره تلاش کنید» و هرگز رد هویت نیست.
             {data.identityInquiries.lastSuccessfulCheckAt && (
               <> آخرین بررسی موفق: {formatJalaliDate(data.identityInquiries.lastSuccessfulCheckAt)}.</>
             )}
           </p>
-          <SpecialistOnboardingVerification />
+          <SpecialistOnboardingVerification
+            beforePersonnelPhoto={
+              <LicenseRequiredBox
+                services={licensedServices}
+                licenseDoc={latestLicenseDoc ? { status: latestLicenseDoc.status, rejectionReason: latestLicenseDoc.rejectionReason } : null}
+                licenseApproved={quals?.identity.licenseApproved ?? false}
+                busy={busy}
+                onUpload={(t, f) => void uploadServiceDocument(t, f)}
+              />
+            }
+          />
         </section>
 
-        {/* Photos */}
-        <section id="photos" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 scroll-mt-24">
-          <h2 className="text-base font-bold flex items-center gap-2"><Camera size={17} className="text-emerald-400" /> عکس پروفایل و عکس پرسنلی</h2>
-          <div className="space-y-2 text-xs leading-relaxed text-zinc-400">
-            <p><b className="text-zinc-200">عکس پروفایل</b> پس از تایید محتوایی منتشر می‌شود و ۵ امتیاز دارد.</p>
-            <p><b className="text-zinc-200">عکس پرسنلی</b> کاملاً خصوصی می‌ماند و هرگز عمومی نمی‌شود؛ بخش استعلام هویت بالا ارسال و پیگیری می‌شود.</p>
+        {/* Service competency — merged from the former qualifications page */}
+        <section id="competency" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 scroll-mt-24">
+          <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <h2 className="text-base font-bold flex items-center gap-2"><BadgeCheck size={17} className="text-emerald-400" /> صلاحیت خدمات</h2>
+              <p className="text-[11px] leading-relaxed text-zinc-500 mt-1">
+                وضعیت تأییدیهٔ هر خدمت انتخاب‌شده و اقدام بعدی لازم — همه از سمت سرور محاسبه می‌شود.
+              </p>
+            </div>
+            {quals && quals.summary.totalServices > 0 && (
+              <Badge variant={quals.summary.actionRequired === 0 ? "success" : "warning"} size="sm">
+                {quals.summary.approved.toLocaleString("fa-IR")} از {quals.summary.totalServices.toLocaleString("fa-IR")} تایید‌شده
+              </Badge>
+            )}
           </div>
+          {qualsLoading ? (
+            <div className="space-y-2"><CardSkeleton /><CardSkeleton /></div>
+          ) : !quals ? (
+            <Alert tone="warning" title="وضعیت صلاحیت خدمات دریافت نشد">
+              برای مشاهدهٔ وضعیت صلاحیت هر خدمت دوباره تلاش کنید.
+              <Button size="sm" variant="outline" className="mt-3" onClick={() => void loadQuals()}>تلاش دوباره</Button>
+            </Alert>
+          ) : quals.services.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-zinc-700 bg-zinc-950/70 px-4 py-6 text-center space-y-3">
+              <p className="text-xs text-zinc-400 leading-relaxed">هنوز خدمتی انتخاب نکرده‌اید. پس از انتخاب خدمت و نحوهٔ ارائه، صلاحیت و مجوز لازم آن همین‌جا مشخص می‌شود.</p>
+              <Link href="/specialist/services" className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-300 hover:underline">
+                انتخاب خدمت و نحوهٔ ارائه <ArrowLeft size={13} />
+              </Link>
+            </div>
+          ) : (
+            <ul className="space-y-2.5">
+              {quals.services.map((svc) => {
+                const licensePending = svc.requiresLicense && !svc.qualified &&
+                  (svc.eligibilityCode === "LICENSE_REQUIRED" || svc.eligibilityCode === "LICENSE_EXPIRED" || svc.status !== "approved");
+                return (
+                  <li
+                    key={svc.serviceId}
+                    className={`rounded-2xl border px-4 py-3 space-y-1.5 ${
+                      licensePending
+                        ? "border-amber-500/40 bg-amber-500/5"
+                        : "border-zinc-800 bg-zinc-950/70"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <span className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold">{svc.serviceName}</span>
+                        {svc.categoryName && <span className="text-[10px] text-zinc-500">{svc.categoryName}</span>}
+                        {svc.riskLabelFa && <Badge variant="info" size="sm">{svc.riskLabelFa}</Badge>}
+                        {svc.requiresLicense && (
+                          <Badge variant={svc.qualified ? "success" : "danger"} size="sm">
+                            {svc.qualified ? "مجوز الزامی: تایید شده" : "مجوز الزامی"}
+                          </Badge>
+                        )}
+                      </span>
+                      <Badge variant={competencyBadgeVariant(svc)} size="sm">{svc.statusLabelFa}</Badge>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-zinc-400 flex items-start gap-1.5">
+                      {licensePending ? <AlertTriangle size={12} className="text-amber-300 shrink-0 mt-0.5" /> : null}
+                      <span>{svc.nextActionFa}</span>
+                    </p>
+                    {svc.reviewNote && (
+                      <p className="text-[11px] leading-relaxed text-zinc-500">یادداشت بررسی: {svc.reviewNote}</p>
+                    )}
+                    {svc.expiresAt && (
+                      <p className="text-[10px] text-zinc-500">اعتبار تأییدیه تا: {formatJalaliDate(svc.expiresAt)}</p>
+                    )}
+                    {licensePending && (
+                      <a href="#identity" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-amber-300 hover:underline">
+                        بارگذاری مجوز قانونی در بخش احراز هویت <ArrowLeft size={12} />
+                      </a>
+                    )}
+                    {svc.serviceRegistration && !svc.serviceRegistration.configured && (
+                      <Link href="/specialist/services" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 hover:underline">
+                        تکمیل نحوهٔ ارائهٔ این خدمت <ArrowLeft size={12} />
+                      </Link>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {quals && quals.services.length > 0 && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3.5 text-center">
+                <div className="text-emerald-400 mb-1 flex justify-center"><CheckCircle size={16} /></div>
+                <div className="text-base font-black">{quals.summary.approved.toLocaleString("fa-IR")}</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">خدمت تایید‌شده</div>
+              </div>
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3.5 text-center">
+                <div className="text-amber-400 mb-1 flex justify-center"><Clock size={16} /></div>
+                <div className="text-base font-black">{(quals.summary.pending + quals.summary.reviewRequired).toLocaleString("fa-IR")}</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">در انتظار / بازبینی</div>
+              </div>
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3.5 text-center">
+                <div className="text-red-400 mb-1 flex justify-center"><Scale size={16} /></div>
+                <div className="text-base font-black">{quals.summary.needsLicense.toLocaleString("fa-IR")}</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">نیازمند مجوز</div>
+              </div>
+              <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3.5 text-center">
+                <div className="text-cyan-300 mb-1 flex justify-center"><AlertTriangle size={16} /></div>
+                <div className="text-base font-black">{quals.summary.actionRequired.toLocaleString("fa-IR")}</div>
+                <div className="text-[10px] text-zinc-500 mt-0.5">نیازمند اقدام</div>
+              </div>
+            </div>
+          )}
+
+          {/* Per-service specialty evidence (merged from the former
+              qualifications page): history/portfolio complete in the
+              profile; optional items are status-only. */}
+          {evidenceRequirements && evidenceRequirements.length > 0 && (
+            <div className="space-y-3">
+              <div>
+                <h3 className="text-sm font-bold">شواهد تخصصی خدمات</h3>
+                <p className="mt-1 text-[11px] leading-relaxed text-zinc-500">
+                  سابقه و نمونه‌کار از پروفایل تکمیل می‌شوند؛ موارد اختیاری یا معرف فقط طبق سیاست بازبینی نمایش داده می‌شوند.
+                </p>
+              </div>
+              {evidenceRequirements.map((evidence) => {
+                const target = evidenceTarget(evidence);
+                return (
+                  <article key={evidence.key} className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="mb-1 flex flex-wrap items-center gap-2">
+                          <h4 className="text-xs font-bold">{evidence.labelFa}</h4>
+                          <Badge variant={evidence.required ? "danger" : "default"} size="sm">
+                            {evidence.required ? "الزامی" : "اختیاری"}
+                          </Badge>
+                          {evidence.done ? (
+                            <Badge variant="success" size="sm">تکمیل شده</Badge>
+                          ) : evidence.required ? (
+                            <Badge variant="warning" size="sm">لازم است</Badge>
+                          ) : (
+                            <Badge variant="default" size="sm">اختیاری / در صورت وجود</Badge>
+                          )}
+                        </div>
+                        {evidence.serviceName && <p className="text-[11px] text-zinc-500">خدمت: {evidence.serviceName}</p>}
+                        {target.descriptionFa && <p className="mt-1 text-[11px] text-zinc-500">{target.descriptionFa}</p>}
+                        {evidence.evidenceHintFa && <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{evidence.evidenceHintFa}</p>}
+                      </div>
+                      <Link href={target.href} className="shrink-0">
+                        <Button size="sm" variant="outline">{target.labelFa}</Button>
+                      </Link>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {quals && quals.services.length > 0 && (
+            <Link href="/specialist/services" className="inline-flex items-center gap-1.5 text-[11px] font-bold text-zinc-300 hover:text-white">
+              مدیریت خدمات و نحوهٔ ارائه <ArrowLeft size={12} />
+            </Link>
+          )}
+        </section>
+
+        {/* Profile photo */}
+        <section id="photos" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 scroll-mt-24">
+          <h2 className="text-base font-bold flex items-center gap-2"><Camera size={17} className="text-emerald-400" /> عکس پروفایل</h2>
+          <p className="text-xs leading-relaxed text-zinc-400">
+            عکس پروفایل پس از تأیید محتوایی در سایت نمایش داده می‌شود و ۵ امتیاز دارد؛ ارسال و مدیریت آن از <Link href="/specialist/profile" className="font-bold text-emerald-300 hover:underline">پروفایل متخصص</Link> هم انجام می‌شود.
+          </p>
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-xs font-bold">عکس پروفایل:</span>
             {profilePhoto ? <ReviewBadge status={profilePhoto.status} /> : <Badge variant="default" size="sm">ارسال نشده</Badge>}
@@ -299,83 +633,31 @@ export default function SpecialistTrustCenter() {
           {profilePhoto?.status === "pending" && <p className="text-[11px] text-zinc-500">عکس در صف بررسی است؛ پس از اعلام نتیجه می‌توانید عکس تازه بفرستید.</p>}
         </section>
 
-        {/* Portfolio */}
-        <section id="portfolio" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 scroll-mt-24">
-          <h2 className="text-base font-bold flex items-center gap-2"><ImageIcon size={17} className="text-emerald-400" /> نمونه‌کارها</h2>
-          {data.portfolio.length === 0 ? (
-            <p className="text-xs text-zinc-500">هنوز نمونه‌کاری ثبت نشده است. هر نمونه‌کار تاییدشده ۵ امتیاز دارد (تا ۵ نمونه).</p>
-          ) : (
-            <ul className="space-y-2">
-              {data.portfolio.map((p) => (
-                <li key={p.id} className="flex items-start justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                  <span>
-                    <span className="block text-xs font-bold">{p.title}</span>
-                    {p.description && <span className="block text-[11px] text-zinc-500 mt-0.5">{p.description}</span>}
-                    {p.reviewStatus === "rejected" && p.rejectionReason && (
-                      <span className="block text-[11px] text-red-300 mt-1">دلیل رد: {p.rejectionReason} — نمونه‌کار اصلاح‌شده بفرستید.</span>
-                    )}
-                  </span>
-                  <ReviewBadge status={p.reviewStatus} />
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="space-y-2.5">
-            <input aria-label="عنوان نمونه‌کار" value={pfTitle} onChange={(e) => setPfTitle(e.target.value)} placeholder="عنوان نمونه‌کار" className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500" />
-            <textarea aria-label="توضیح نمونه‌کار" value={pfDesc} onChange={(e) => setPfDesc(e.target.value)} placeholder="توضیح کوتاه (اختیاری)" rows={2} className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500" />
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-zinc-700 px-3.5 py-2 text-[11px] font-bold hover:border-zinc-500">
-              <ImageIcon size={13} /> {pfFile ? pfFile.name : "انتخاب تصویر نمونه‌کار (اختیاری)"}
-              <input type="file" aria-label="انتخاب تصویر نمونه‌کار" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => setPfFile(e.target.files?.[0] ?? null)} />
-            </label>
-            <Button onClick={() => void submitPortfolio()} loading={busy === "portfolio"} disabled={!pfTitle.trim()}>
-              ثبت نمونه‌کار برای بررسی
-            </Button>
-          </div>
-        </section>
-
-        {/* Documents */}
-        <section id="documents" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4 scroll-mt-24">
-          <h2 className="text-base font-bold flex items-center gap-2"><FileText size={17} className="text-emerald-400" /> مدارک و گواهینامه‌ها</h2>
-          {data.documents.length === 0 ? (
-            <p className="text-xs text-zinc-500">هنوز مدرکی ثبت نشده است. مدارک تاییدشده تا ۲۰ امتیاز اعتماد می‌سازند.</p>
-          ) : (
-            <ul className="space-y-2">
-              {data.documents.map((d) => (
-                <li key={d.id} className="flex items-start justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                  <span>
-                    <span className="block text-xs font-bold">{DOC_LABELS_FA[d.documentType] ?? d.documentType}</span>
-                    <span className="block text-[11px] text-zinc-500 mt-0.5">
-                      ارسال: {formatJalaliDate(d.submittedAt)}
-                      {d.expiresAt && <> · اعتبار تا: {formatJalaliDate(d.expiresAt)}</>}
-                    </span>
-                    {d.status === "rejected" && d.rejectionReason && (
-                      <span className="block text-[11px] text-red-300 mt-1">دلیل رد: {d.rejectionReason} — مدرک اصلاح‌شده بفرستید.</span>
-                    )}
-                  </span>
-                  <ReviewBadge status={d.status} />
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex gap-2 flex-wrap">
-            {(["license", "certificate", "education", "experience", "professional_experience", "business"] as const).map((t) => (
-              <label key={t} className="inline-flex cursor-pointer items-center gap-2 rounded-2xl bg-blue-600 hover:bg-blue-500 px-4 py-2.5 text-xs font-bold">
-                <FileText size={14} />
-                {busy === `doc:${t}` ? "در حال ثبت…" : `افزودن ${DOC_LABELS_FA[t]}`}
-                <input type="file" aria-label={`بارگذاری ${DOC_LABELS_FA[t]}`} accept="image/jpeg,image/png,image/webp,application/pdf" className="hidden" disabled={busy === `doc:${t}`}
-                  onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadDocument(t, f); e.target.value = ""; }} />
-              </label>
+        {/* Resume summary — editing lives on the single profile page */}
+        <section className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-3">
+          <h2 className="text-base font-bold flex items-center gap-2"><Briefcase size={17} className="text-emerald-400" /> رزومه، معرفی و نمونه‌کارها</h2>
+          <p className="text-[11px] leading-relaxed text-zinc-500">
+            معرفی حرفه‌ای، سابقه کاری، نمونه‌کارها و مدارک شما در یک صفحه مدیریت می‌شوند:
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            {[
+              ["معرفی حرفه‌ای", components.introduction?.done ? "تکمیل شده" : "ناقص"],
+              ["نمونه‌کار تاییدشده", approvedPortfolio.toLocaleString("fa-IR")],
+              ["مدرک تاییدشده", approvedDocuments.toLocaleString("fa-IR")],
+              ["سابقه کاری", components.experience?.done ? "ثبت شده" : "ثبت نشده"],
+            ].map(([label, value]) => (
+              <div key={label as string} className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-2 py-3">
+                <p className="text-sm font-black">{value}</p>
+                <p className="text-[10px] text-zinc-500 mt-1">{label}</p>
+              </div>
             ))}
           </div>
-        </section>
-
-        {/* Introduction / experience */}
-        <section id="introduction" className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-3 scroll-mt-24">
-          <h2 className="text-base font-bold flex items-center gap-2"><Briefcase size={17} className="text-emerald-400" /> معرفی حرفه‌ای و سابقه</h2>
-          <p className="text-[11px] leading-relaxed text-zinc-500">معرفی کامل ۵ امتیاز دارد. سابقهٔ اعلام‌شده در پروفایل (سال‌های تجربه و شرح کار) تا ۵ امتیاز می‌سازد و مدرک تجربهٔ تاییدشده ۱۰ امتیاز مستند اضافه می‌کند؛ مجموع بخش سابقه حداکثر ۱۵ امتیاز است.</p>
-          <textarea aria-label="معرفی حرفه‌ای" value={bio} onChange={(e) => setBio(e.target.value)} rows={4} placeholder="درباره تخصص و تجربه‌تان بنویسید…" className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500" />
-          <input aria-label="سال‌های تجربه" value={expYears} onChange={(e) => setExpYears(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder="سال‌های تجربه" className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-xs outline-none focus:border-blue-500" />
-          <Button onClick={() => void saveIntroduction()} loading={busy === "intro"}>ذخیره معرفی و سابقه</Button>
+          <Link
+            href="/specialist/profile"
+            className="inline-flex items-center gap-2 rounded-2xl bg-blue-600 hover:bg-blue-500 px-4 py-2.5 text-xs font-bold"
+          >
+            <ImageIcon size={14} /> مشاهده و تکمیل پروفایل و رزومه
+          </Link>
         </section>
 
         {/* Performance — separate from professional trust */}

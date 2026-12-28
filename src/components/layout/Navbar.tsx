@@ -243,12 +243,12 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                                 onNavigate={() => setUserMenuOpen(false)}
                               />
                               <Link
-                                href="/specialist/qualifications"
+                                href="/specialist/trust"
                                 onClick={() => setUserMenuOpen(false)}
                                 className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                               >
                                 <ShieldCheck size={15} aria-hidden="true" />
-                                احراز صلاحیت خدمات
+                                احراز هویت و صلاحیت خدمات
                               </Link>
                             </>
                           )}

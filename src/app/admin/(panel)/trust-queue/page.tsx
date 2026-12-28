@@ -18,6 +18,9 @@ interface QueueItem {
   documentType?: string;
   fileUrl: string | null;
   submittedAt: string;
+  /** True when this license upload discharges a mandatory per-service license. */
+  isLicenseRequired?: boolean;
+  licenseServices?: string[];
 }
 
 const KIND_LABEL_FA: Record<QueueItem["kind"], string> = {
@@ -56,7 +59,11 @@ export default function AdminTrustQueuePage() {
         return;
       }
       const d = json.data;
-      setItems([...(d.photos ?? []), ...(d.portfolio ?? []), ...(d.documents ?? [])]);
+      // Mandatory service-license uploads first: صلاحیت خدمت specialists
+      // waiting on them cannot be fully activated until reviewed.
+      const all: QueueItem[] = [...(d.photos ?? []), ...(d.portfolio ?? []), ...(d.documents ?? [])];
+      all.sort((a, b) => Number(b.isLicenseRequired ?? false) - Number(a.isLicenseRequired ?? false));
+      setItems(all);
     } catch {
       setError("خطا در ارتباط با سرور");
     } finally {
@@ -119,9 +126,15 @@ export default function AdminTrustQueuePage() {
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge variant={item.kind === "personal_photo" ? "warning" : "info"} size="sm">{KIND_LABEL_FA[item.kind]}</Badge>
+                    {item.isLicenseRequired && (
+                      <Badge variant="danger" size="sm">مجوز الزامی خدمت</Badge>
+                    )}
                     <span className="text-xs font-bold text-text">{item.specialistName}</span>
                     {item.title && <span className="text-[11px] text-text-muted">«{item.title}»</span>}
                     {item.documentType && <span className="text-[11px] text-text-muted">{DOCUMENT_LABEL_FA[item.documentType as keyof typeof DOCUMENT_LABEL_FA] ?? item.documentType}</span>}
+                    {item.isLicenseRequired && item.licenseServices && item.licenseServices.length > 0 && (
+                      <span className="text-[11px] font-bold text-danger">برای خدمت: {item.licenseServices.join("، ")}</span>
+                    )}
                   </div>
                   <span className="text-[10px] text-text-faint">{new Date(item.submittedAt).toLocaleDateString("fa-IR")}</span>
                 </div>

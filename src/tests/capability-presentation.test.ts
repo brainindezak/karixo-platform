@@ -342,7 +342,7 @@ console.log("\n══════ 44. CENTRAL DASHBOARD & CAPABILITY PRESENTATIO
   // so the loop variable is `entry`.
   for (const entry of CAPABILITY_MODULES) {
     if (!entry.href) continue;
-    const path = entry.href.split("?")[0].replace(/^\/+/, "");
+    const path = entry.href.split(/[?#]/)[0].replace(/^\/+/, "");
     if (!existsSync(join(process.cwd(), "src/app", path, "page.tsx"))) {
       missing.push(`${entry.key}→${entry.href}`);
     }

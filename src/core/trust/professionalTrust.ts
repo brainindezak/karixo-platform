@@ -196,7 +196,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       kind: "personalPhoto",
       titleFa: "عکس پرسنلی ارسال کنید",
       bodyFa: `فعالیت شما آزاد است؛ عکس پرسنلی پس از بررسی ${faNum(PROFESSIONAL_TRUST_MAX.personalPhoto)} امتیاز اعتماد می‌سازد و همچنان خصوصی می‌ماند و هرگز منتشر نمی‌شود.`,
-      href: `${TRUST_PAGE}#photos`,
+      href: `${TRUST_PAGE}#identity`,
       pointsAvailable: PROFESSIONAL_TRUST_MAX.personalPhoto,
     });
   }
@@ -206,7 +206,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       kind: "portfolio",
       titleFa: "نمونه‌کار اضافه کنید",
       bodyFa: "فعالیت شما آزاد است؛ هر نمونه‌کار تاییدشده ۵ امتیاز اعتماد دارد (تا ۵ نمونه).",
-      href: `${TRUST_PAGE}#portfolio`,
+      href: "/specialist/profile#portfolio",
       pointsAvailable: PROFESSIONAL_TRUST_MAX.portfolio,
     });
   }
@@ -216,7 +216,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       kind: "documents",
       titleFa: "مدارک و گواهینامه اضافه کنید",
       bodyFa: "فعالیت شما آزاد است؛ مدارک حرفه‌ای تاییدشده تا ۲۰ امتیاز اعتماد می‌سازند.",
-      href: `${TRUST_PAGE}#documents`,
+      href: "/specialist/profile#documents",
       pointsAvailable: PROFESSIONAL_TRUST_MAX.documents,
     });
   }
@@ -226,7 +226,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       kind: "introduction",
       titleFa: "معرفی حرفه‌ای خود را کامل کنید",
       bodyFa: "فعالیت شما آزاد است؛ یک معرفی کوتاه از تجربه و تخصصتان ۵ امتیاز اعتماد دارد.",
-      href: `${TRUST_PAGE}#introduction`,
+      href: "/specialist/profile#about",
       pointsAvailable: PROFESSIONAL_TRUST_MAX.introduction,
     });
   }
@@ -238,7 +238,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       bodyFa: ev.experienceYears > 0 || ev.workHistoryCount > 0
         ? "سابقه اعلام‌شده‌تان ثبت شده است؛ با بارگذاری مدرک تجربه تاییدشده، امتیاز مستند سابقه را می‌گیرید و برچسب «سابقه کاری مستند» نمایش داده می‌شود."
         : "فعالیت شما آزاد است؛ سابقه اعلام‌شده تا ۵ امتیاز و مدرک تجربه تاییدشده ۱۰ امتیاز اعتماد دارد.",
-      href: `${TRUST_PAGE}#introduction`,
+      href: "/specialist/profile#about",
       pointsAvailable: EXPERIENCE_DOCUMENTED_POINTS,
     });
   }

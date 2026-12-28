@@ -40,7 +40,9 @@ import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { processImage, uploadImage, uploadImageDetailed } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
-import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
+import { DocumentSubmissionCard, type VerificationDoc } from "../verification/document-submission";
+import type { VerificationPolicy } from "@/core/trust/verificationPolicy";
+import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 
 interface SpecialistProfile {
   id: string;
@@ -113,9 +115,6 @@ const WEEK_DAYS = [
   { id: "friday", label: "جمعه" },
 ];
 
-// Labels come from the shared requirement registry (one definition, no drift).
-const DOC_LABELS: Record<string, string> = { ...DOCUMENT_LABEL_FA };
-
 export default function SpecialistProfilePage() {
   const { user } = useCurrentUser();
   const [profile, setProfile] = useState<SpecialistProfile | null>(null);
@@ -157,6 +156,10 @@ export default function SpecialistProfilePage() {
   const [portfolioUploading, setPortfolioUploading] = useState(false);
   const [portfolioSaving, setPortfolioSaving] = useState(false);
   const [portfolioDeleteTarget, setPortfolioDeleteTarget] = useState<string | null>(null);
+  // Merged single profile page: qualification documents (incl. mandatory
+  // service licenses) are managed here via the server-derived policy.
+  const [verificationPolicy, setVerificationPolicy] = useState<VerificationPolicy | null>(null);
+  const [trustSummary, setTrustSummary] = useState<{ score: number; tags: { key: string; labelFa: string }[] } | null>(null);
 
   const loadProfile = useCallback(() => {
     fetch("/api/specialists/me", { headers: authHeaders() })
@@ -180,6 +183,7 @@ export default function SpecialistProfilePage() {
         setMaxTravelDistance(p.maxTravelDistance ?? 0);
         setAddress(p.address ?? "");
         setWorkHistory(p.workHistory);
+        setVerificationPolicy((d.data?.verificationPolicy as VerificationPolicy | undefined) ?? null);
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
@@ -188,6 +192,34 @@ export default function SpecialistProfilePage() {
   useEffect(() => {
     loadProfile();
   }, [loadProfile]);
+
+  // Trust summary strip (score + tags) — same server payload the identity page reads.
+  useEffect(() => {
+    let active = true;
+    fetch("/api/specialists/me/trust", { headers: authHeaders(), cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (active && d?.success) {
+          setTrustSummary({
+            score: d.data.professionalTrust?.score ?? 0,
+            tags: d.data.professionalTrust?.tags ?? [],
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const refreshVerificationData = useCallback(async (): Promise<VerificationDoc[]> => {
+    const res = await fetch("/api/specialists/me", { headers: authHeaders(), cache: "no-store" });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.success || !Array.isArray(body.data?.documents)) {
+      throw new Error("document-state-unavailable");
+    }
+    setVerificationPolicy(body.data.verificationPolicy as VerificationPolicy);
+    setProfile((prev) => (prev ? { ...prev, documents: body.data.documents } : prev));
+    return body.data.documents as VerificationDoc[];
+  }, []);
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -218,7 +250,7 @@ export default function SpecialistProfilePage() {
         pendingKept = true;
         setAvatarPending(true);
         playSuccessChime();
-        showToast("success", "عکس پروفایل ثبت شد و پس از بررسی مرکز اعتماد نمایش داده می‌شود");
+        showToast("success", "عکس پروفایل ثبت شد و پس از بررسی تیم کاریکسو نمایش داده می‌شود");
       } else {
         showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
       }
@@ -454,7 +486,7 @@ export default function SpecialistProfilePage() {
               </div>
               {avatarPending && (
                 <span className="absolute -bottom-5 right-0 whitespace-nowrap text-[10px] text-amber-300">
-                  در انتظار تایید مرکز اعتماد
+                  در انتظار بررسی تیم کاریکسو
                 </span>
               )}
               <label className="absolute bottom-0 left-0 w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg hover:bg-blue-500 transition-colors cursor-pointer border border-zinc-900">
@@ -610,8 +642,29 @@ export default function SpecialistProfilePage() {
           </div>
         </div>
 
+        {/* Trust strip — score lives on the identity page; summary here so
+            the single profile page shows where the specialist stands. */}
+        {trustSummary && (
+          <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-5 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <p className="text-xs text-zinc-400 flex items-center gap-1.5"><Award size={14} className="text-amber-400" /> امتیاز اعتماد حرفه‌ای</p>
+              <p className="text-2xl font-black mt-1">{trustSummary.score}<span className="text-sm text-zinc-500"> / ۱۰۰</span></p>
+              {trustSummary.tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {trustSummary.tags.map((t) => (
+                    <Badge key={t.key} variant="success" size="sm">{t.labelFa}</Badge>
+                  ))}
+                </div>
+              )}
+            </div>
+            <Link href="/specialist/trust" className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3.5 py-2 text-[11px] font-bold text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-300 transition-colors">
+              <ShieldCheck size={13} /> احراز هویت و صلاحیت خدمت
+            </Link>
+          </div>
+        )}
+
         {/* About Me */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+        <div id="about" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24">
           <h3 className="font-bold text-sm text-zinc-200 mb-3">درباره و بیوگرافی کاری</h3>
           {editing ? (
             <textarea
@@ -635,7 +688,7 @@ export default function SpecialistProfilePage() {
         </div>
 
         {/* Portfolio */}
-        <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
+        <div id="portfolio" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24">
           <h3 className="font-bold text-sm text-zinc-200 mb-4">نمونه‌کارها و پروژه‌های اجرا شده</h3>
 
           {/* Add form */}
@@ -728,6 +781,54 @@ export default function SpecialistProfilePage() {
                 </div>
               ))}
             </div>
+          )}
+        </div>
+
+        {/* مدارک و مجوزها — merged from the former trust-center documents
+            section; the required set (incl. mandatory service licenses) is
+            derived server-side per claimed service. */}
+        <div id="documents" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24 space-y-4">
+          <div>
+            <h3 className="font-bold text-sm text-zinc-200 flex items-center gap-2">
+              <ShieldCheck size={16} className="text-emerald-400" /> مدارک و مجوزها
+            </h3>
+            <p className="text-[11px] leading-relaxed text-zinc-500 mt-1.5">
+              {verificationPolicy?.identityApproved
+                ? "احراز هویت شما کامل شده است و بارگذاری کارت ملی یا عکس سلفی برای آن لازم نیست؛ مدارک زیر فقط شواهد تخصصی و مجوزهای وابسته به خدمات انتخاب‌شده‌اند. مدارک دارای برچسب «الزامی» برای فعال‌شدن صلاحیت آن خدمت لازم‌اند."
+                : "مدارک لازم بر اساس خدمات انتخاب‌شده از سمت سرور تعیین می‌شوند؛ موارد دارای برچسب «الزامی» (مانند مجوز قانونی خدمات تنظیم‌شده) برای تکمیل صلاحیت خدمت لازم‌اند و بقیه اختیاری و امتیازسازند."}
+            </p>
+          </div>
+          {!verificationPolicy ? (
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-5 text-center space-y-3">
+              <p className="text-xs text-zinc-400">فهرست مدارک موردنیاز دریافت نشد.</p>
+              <Button size="sm" variant="outline" onClick={() => { void refreshVerificationData().catch(() => showToast("error", "دریافت مدارک انجام نشد؛ دوباره تلاش کنید")); }}>
+                تلاش دوباره
+              </Button>
+            </div>
+          ) : (
+            (() => {
+              const policyIdentityApproved = Boolean(verificationPolicy.identityApproved);
+              const visibleDocumentRequirements = (verificationPolicy.documentRequirements ?? []).filter(
+                (req) => !(policyIdentityApproved &&
+                  (IDENTITY_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(req.documentType)),
+              );
+              return visibleDocumentRequirements.length > 0 ? (
+                <div className="space-y-3">
+                  {visibleDocumentRequirements.map((requirement) => (
+                    <DocumentSubmissionCard
+                      key={requirement.documentType}
+                      requirement={requirement}
+                      documents={profile.documents}
+                      onSubmitted={refreshVerificationData}
+                    />
+                  ))}
+                </div>
+              ) : policyIdentityApproved ? null : (
+                <p className="text-xs text-zinc-500 leading-relaxed">
+                  برای خدمات فعلی شما مدرک بارگذاری لازم نیست؛ اگر خدمت دیگری انتخاب شود، فهرست مدارک از سمت سرور دوباره محاسبه می‌شود.
+                </p>
+              );
+            })()
           )}
         </div>
       </div>

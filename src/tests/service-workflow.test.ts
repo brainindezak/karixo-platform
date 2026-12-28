@@ -347,9 +347,11 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
     (() => {
       const offenders: string[] = [];
       // The registry is the only definition site, so every consumer must read it.
+      // The specialist profile page is intentionally NOT a direct label
+      // consumer anymore: document labels come from the server policy via
+      // DocumentSubmissionCard (checked in the loop below).
       const registryConsumers = [
         "src/app/admin/(panel)/specialists/page.tsx",
-        "src/app/specialist/profile/page.tsx",
         "src/app/api/specialists/me/documents/route.ts",
       ];
       for (const f of registryConsumers) {
@@ -367,12 +369,12 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
           offenders.push(`${f}: does not import the registry at all`);
         }
       }
-      const verificationPage = stripComments(readCode("src/app/specialist/verification/page.tsx"));
-      const qualificationsPage = stripComments(readCode("src/app/specialist/qualifications/page.tsx"));
+      const verificationPage = stripComments(readCode("src/app/specialist/trust/page.tsx"));
+      const qualificationsPage = stripComments(readCode("src/app/specialist/profile/page.tsx"));
       const submissionCard = stripComments(readCode("src/app/specialist/verification/document-submission.tsx"));
       for (const [f, src] of [
-        ["src/app/specialist/verification/page.tsx", verificationPage],
-        ["src/app/specialist/qualifications/page.tsx", qualificationsPage],
+        ["src/app/specialist/trust/page.tsx", verificationPage],
+        ["src/app/specialist/profile/page.tsx", qualificationsPage],
         ["src/app/specialist/verification/document-submission.tsx", submissionCard],
       ] as const) {
         if (/const DOC_LABELS\s*(?::[^=]*)?=\s*\{|const DOC_DEFS\s*=\s*\[\s*\{/.test(src)) {
@@ -382,10 +384,10 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
       if (!qualificationsPage.includes("visibleDocumentRequirements.map") ||
           !qualificationsPage.includes("DocumentSubmissionCard") ||
           !qualificationsPage.includes("fetch(\"/api/specialists/me\"")) {
-        offenders.push("qualifications page does not consume the server-resolved policy and submission card");
+        offenders.push("profile page does not consume the server-resolved policy and submission card");
       }
       if (!verificationPage.includes("SpecialistOnboardingVerification")) {
-        offenders.push("verification page does not delegate to the live identity/photo onboarding surface");
+        offenders.push("identity page does not delegate to the live identity/photo onboarding surface");
       }
       if (!submissionCard.includes("VerificationPolicyDocumentRequirement") || !submissionCard.includes("requirement.labelFa")) {
         offenders.push("submission card does not render server-provided document requirements");
