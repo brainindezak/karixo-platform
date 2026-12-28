@@ -247,16 +247,41 @@ export default function SpecialistIdentityPage() {
   const [quals, setQuals] = useState<QualData | null>(null);
   const [evidenceRequirements, setEvidenceRequirements] = useState<VerificationPolicy["evidenceRequirements"] | null>(null);
   const [qualsLoading, setQualsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<{ messageFa: string; nextAction: string | null } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       const res = await fetch("/api/specialists/me/trust", { headers: authHeaders(), cache: "no-store" });
-      const json = await res.json();
-      if (json.success) setData(json.data as TrustData);
-    } catch { /* keep previous state */ }
-    finally { setLoading(false); }
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success) {
+        setData(json.data as TrustData);
+        setLoadError(null);
+        return;
+      }
+      // A failed trust payload must never blank the identity page: the
+      // score card degrades to an inline error while identity inquiries,
+      // the license box and the competency section keep working.
+      const code = typeof json?.error === "string" ? json.error : "";
+      const nextAction =
+        typeof json?.nextAction === "string" && json.nextAction.startsWith("/")
+          ? json.nextAction
+          : null;
+      setLoadError({
+        messageFa:
+          code === "ONBOARDING_REQUIRED"
+            ? "برای مشاهدهٔ امتیاز اعتماد و وضعیت مدارک، ابتدا انتخاب خدمت و نحوهٔ ارائه را تکمیل کنید. بقیهٔ بخش‌های همین صفحه (هویت و صلاحیت خدمات) فعال‌اند."
+            : (typeof json?.message === "string" && json.message) ||
+              "دریافت اطلاعات اعتماد انجام نشد؛ بخش‌های هویت و صلاحیت خدمات همچنان قابل استفاده‌اند.",
+        nextAction,
+      });
+    } catch {
+      setLoadError({
+        messageFa: "ارتباط با سرور برقرار نشد؛ بخش‌های هویت و صلاحیت خدمات همچنان قابل استفاده‌اند.",
+        nextAction: null,
+      });
+    } finally { setLoading(false); }
   }, []);
 
   const loadQuals = useCallback(async () => {
@@ -318,22 +343,13 @@ export default function SpecialistIdentityPage() {
   if (loading) {
     return <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center text-xs text-zinc-400">در حال دریافت اطلاعات احراز هویت…</div>;
   }
-  if (!data) {
-    return (
-      <div className="min-h-screen bg-[#050507] text-white flex items-center justify-center flex-col gap-4">
-        <p className="text-zinc-400">داده‌ای یافت نشد</p>
-        <Button onClick={() => void load()}>تلاش دوباره</Button>
-      </div>
-    );
-  }
-
-  const score = data.professionalTrust.score;
-  const components = data.professionalTrust.breakdown?.components ?? {};
-  const profilePhoto = data.photos.profile;
+  const score = data?.professionalTrust.score ?? 0;
+  const components = data?.professionalTrust.breakdown?.components ?? {};
+  const profilePhoto = data?.photos.profile ?? null;
   const licensedServices = (quals?.services ?? []).filter((s) => s.requiresLicense);
-  const latestLicenseDoc = data.documents.find((d) => d.documentType === "license") ?? null;
-  const approvedPortfolio = data.portfolio.filter((p) => p.reviewStatus === "approved").length;
-  const approvedDocuments = data.documents.filter((d) => d.status === "approved").length;
+  const latestLicenseDoc = (data?.documents ?? []).find((d) => d.documentType === "license") ?? null;
+  const approvedPortfolio = (data?.portfolio ?? []).filter((p) => p.reviewStatus === "approved").length;
+  const approvedDocuments = (data?.documents ?? []).filter((d) => d.status === "approved").length;
 
   return (
     <div className="min-h-screen bg-[#050507] text-white" dir="rtl">
@@ -355,7 +371,8 @@ export default function SpecialistIdentityPage() {
 
         {message && <Alert tone="info" title={message} />}
 
-        {/* Score + grouped breakdown */}
+        {/* Score + grouped breakdown — degrades inline, never blanks the page */}
+        {data ? (
         <section className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-4">
           <div className="flex items-center justify-between gap-4">
             <div>
@@ -405,9 +422,24 @@ export default function SpecialistIdentityPage() {
             </div>
           )}
         </section>
+        ) : (
+          <section className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-3" aria-label="امتیاز اعتماد">
+            <Alert tone="warning" title="امتیاز اعتماد دریافت نشد">
+              {loadError?.messageFa ?? "دریافت اطلاعات اعتماد انجام نشد."}
+              <div className="mt-3 flex gap-2 flex-wrap">
+                <Button size="sm" variant="outline" onClick={() => void load()}>تلاش دوباره</Button>
+                {loadError?.nextAction && (
+                  <Link href={loadError.nextAction}>
+                    <Button size="sm">تکمیل انتخاب خدمت و نحوهٔ ارائه</Button>
+                  </Link>
+                )}
+              </div>
+            </Alert>
+          </section>
+        )}
 
         {/* Actionable suggestions */}
-        {data.suggestions.length > 0 && (
+        {data && data.suggestions.length > 0 && (
           <section className="rounded-3xl border border-cyan-500/25 bg-cyan-500/5 p-6 space-y-3">
             <h2 className="text-sm font-bold flex items-center gap-2"><Sparkles size={16} className="text-cyan-300" /> پیشنهادهای افزایش اعتماد</h2>
             <ul className="space-y-2">
@@ -431,8 +463,8 @@ export default function SpecialistIdentityPage() {
           <h2 className="text-base font-bold flex items-center gap-2"><User size={17} className="text-emerald-400" /> احراز هویت (خودکار — بدون نیاز به بررسی ادمین)</h2>
           <p className="text-[11px] leading-relaxed text-zinc-500">
             نتیجهٔ موفق شاهکار و اطلاعات هویتی مستقیم و خودکار از api.ir ثبت می‌شود و برچسب «هویت تایید شده» می‌گیرید؛ خطای فنی فقط یعنی «بعداً دوباره تلاش کنید» و هرگز رد هویت نیست.
-            {data.identityInquiries.lastSuccessfulCheckAt && (
-              <> آخرین بررسی موفق: {formatJalaliDate(data.identityInquiries.lastSuccessfulCheckAt)}.</>
+            {data?.identityInquiries.lastSuccessfulCheckAt && (
+              <> آخرین بررسی موفق: {formatJalaliDate(data!.identityInquiries.lastSuccessfulCheckAt ?? "")}.</>
             )}
           </p>
           <SpecialistOnboardingVerification
@@ -661,6 +693,7 @@ export default function SpecialistIdentityPage() {
         </section>
 
         {/* Performance — separate from professional trust */}
+        {data && (
         <section className="rounded-3xl border border-zinc-800 bg-zinc-900/60 p-6 space-y-3">
           <h2 className="text-base font-bold flex items-center gap-2"><Star size={17} className="text-amber-400" /> عملکرد شما در کاریکسو</h2>
           <p className="text-[11px] leading-relaxed text-zinc-500">
@@ -681,6 +714,7 @@ export default function SpecialistIdentityPage() {
             ))}
           </div>
         </section>
+        )}
       </div>
     </div>
   );

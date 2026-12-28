@@ -1546,16 +1546,28 @@ try {
     'legacy national-card documents and their review states cannot substitute for live onboarding identity or photo approval');
   assert.equal(await resolveSpecialistOnboardingPath(userE), '/specialist/verification');
 
-  // Bank-card and trust APIs remain closed until the specialist has completed
-  // activation; the verification UI uses the dedicated onboarding endpoints.
+  // The bank-card API remains closed until activation. The merged identity
+  // page's own owner-scoped read surfaces (trust + qualifications) stay
+  // readable during onboarding: the page is reachable pre-activation by
+  // design and must never blank while the specialist completes identity.
   const lockedCardsResponse = await request('/api/specialists/me/cards', sessionE.token);
   const lockedCardsPayload = await lockedCardsResponse.json();
   assert.equal(lockedCardsResponse.status, 403);
   assert.equal(lockedCardsPayload.error, 'ONBOARDING_REQUIRED');
-  const lockedTrustResponse = await request('/api/specialists/me/trust', sessionE.token);
-  const lockedTrustPayload = await lockedTrustResponse.json();
-  assert.equal(lockedTrustResponse.status, 403);
-  assert.equal(lockedTrustPayload.error, 'ONBOARDING_REQUIRED');
+  const onboardingTrustResponse = await request('/api/specialists/me/trust', sessionE.token);
+  const onboardingTrustPayload = await onboardingTrustResponse.json();
+  assert.equal(onboardingTrustResponse.status, 200,
+    `the onboarding specialist can load their own trust state on the identity page: ${JSON.stringify(onboardingTrustPayload)}\n${logs}`);
+  assert.equal(onboardingTrustPayload.success, true);
+  assert.equal(onboardingTrustPayload.data.identityDocuments.nationalCard, 'pending',
+    'the onboarding specialist sees their own pending identity document state');
+  const onboardingQualsResponse = await request('/api/specialists/me/qualifications', sessionE.token);
+  const onboardingQualsPayload = await onboardingQualsResponse.json();
+  assert.equal(onboardingQualsResponse.status, 200,
+    `the onboarding specialist can load their own per-service competency state: ${JSON.stringify(onboardingQualsPayload)}\n${logs}`);
+  assert.equal(onboardingQualsPayload.success, true);
+  assert.ok(Array.isArray(onboardingQualsPayload.data.services),
+    'the identity page competency section receives its service list during onboarding');
 
   const trustResponse = await request('/api/specialists/me/trust', sessionF.token);
   const trustPayload = await trustResponse.json();
