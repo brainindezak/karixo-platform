@@ -18,7 +18,7 @@ const INVALID = { error: "INVALID_CREDENTIALS", message: "نام کاربری ی
 export async function POST(req: NextRequest) {
   try {
     if (!allowsBrowserMutation(req)) {
-      return NextResponse.json({ error: "ORIGIN_FORBIDDEN" }, { status: 403 });
+      return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403 });
     }
 
     const raw = await req.text();

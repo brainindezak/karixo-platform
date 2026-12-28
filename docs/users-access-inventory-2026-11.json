@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 978,
+    "typescriptFiles": 979,
     "drizzleAll": {
       "from": 71,
       "innerJoin": 19,
@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 166
+    "rawSqlCandidates": 167
   },
   "drizzle": [
     {
@@ -4606,6 +4606,13 @@
     },
     {
       "kind": "raw-sql-candidate",
+      "file": "scripts/tests/avatar-upload-disposable.test.ts",
+      "line": 43,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
       "file": "scripts/tests/booking-payment-preview-disposable.test.ts",
       "line": 33,
       "sqlVerb": "FROM",
@@ -5433,7 +5440,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 2262,
+      "line": 2304,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },

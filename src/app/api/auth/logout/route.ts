@@ -7,7 +7,7 @@ const headers = { "Cache-Control": "private, no-store" };
 
 // Logout: revokes the server-side session and clears the HttpOnly cookie.
 export async function POST(req: NextRequest) {
-  if (!allowsBrowserMutation(req)) return NextResponse.json({ error: "ORIGIN_FORBIDDEN" }, { status: 403, headers });
+  if (!allowsBrowserMutation(req)) return NextResponse.json({ error: "ORIGIN_FORBIDDEN", message: "origin درخواست مجاز نیست" }, { status: 403, headers });
   const token = getSessionToken(req);
   try {
     if (token) await revokeSession(token);
