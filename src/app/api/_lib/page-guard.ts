@@ -110,6 +110,7 @@ export async function requireServerPageRole(
         pathname === COMMISSION_PAYMENT_PATH || pathname.startsWith(`${COMMISSION_PAYMENT_PATH}/`) ||
         pathname === "/specialist/services" || pathname.startsWith("/specialist/services/") ||
         pathname === "/specialist/verification" || pathname.startsWith("/specialist/verification/") ||
+        pathname === "/specialist/qualifications" || pathname.startsWith("/specialist/qualifications/") ||
         pathname === "/specialist/trust" || pathname.startsWith("/specialist/trust/") ||
         pathname === "/support" || pathname.startsWith("/support/") ||
         pathname === "/notifications" || pathname.startsWith("/notifications/");

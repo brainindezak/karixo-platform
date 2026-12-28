@@ -34,6 +34,13 @@ export function isSpecialistOnboardingApiRoute(req: NextRequest): boolean {
     "/api/specialists/me/documents": ["POST"],
     "/api/specialists/me/documents/batch": ["POST"],
     "/api/specialists/me/capabilities": ["GET"],
+    // The merged «احراز هویت و صلاحیت خدمت» page (/specialist/trust) is an
+    // onboarding-stage surface: the page guard deliberately keeps it
+    // reachable before activation, and identity steps run there. Its two
+    // owner-scoped READ surfaces must therefore stay readable pre-activation
+    // (own profile only; bank cards and every write remain locked).
+    "/api/specialists/me/trust": ["GET"],
+    "/api/specialists/me/qualifications": ["GET"],
     "/api/files/upload": ["POST"],
     "/api/identity/me": ["GET"],
     "/api/identity/billing": ["GET", "POST"],

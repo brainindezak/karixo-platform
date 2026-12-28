@@ -1053,6 +1053,29 @@ function testVerificationPolicyResolver() {
     "utf8"
   );
   const trustPage = verificationPage;
+  const onboardingAccess = readFileSync(
+    join(process.cwd(), "src/app/api/_lib/onboarding-access.ts"),
+    "utf8"
+  );
+  check(
+    "4c. identity page never blanks when the trust payload fails: shell, identity and competency sections stay rendered with an inline score error",
+    !trustPage.includes("داده‌ای یافت نشد") &&
+      trustPage.includes("loadError") &&
+      trustPage.includes('code === "ONBOARDING_REQUIRED"') &&
+      trustPage.includes("data?.professionalTrust.score ?? 0") &&
+      trustPage.includes('(data?.documents ?? [])') &&
+      trustPage.includes('id="competency"') &&
+      trustPage.includes('id="identity"'),
+    "identity page resilience"
+  );
+  check(
+    "4c. the identity page's owner-scoped read surfaces stay available during onboarding while writes and bank cards remain locked",
+    onboardingAccess.includes('"/api/specialists/me/trust": ["GET"]') &&
+      onboardingAccess.includes('"/api/specialists/me/qualifications": ["GET"]') &&
+      !onboardingAccess.includes('"/api/specialists/me/cards"') &&
+      !onboardingAccess.includes('"/api/specialists/me/trust": ["GET", "POST"]'),
+    "onboarding API exemptions"
+  );
   check(
     "4c. verification page delegates to the server-gated live identity and private-photo flow",
     verificationPage.includes("SpecialistOnboardingVerification") &&

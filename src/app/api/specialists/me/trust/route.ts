@@ -153,7 +153,12 @@ export async function GET(req: NextRequest) {
 
   // ── Professional trust (Mission 9) — lazy recompute so expiry/revocation
   //    is reflected on read; notification sync keeps suggestions current. ──
-  const recomputed = await recomputeProfessionalTrustForOwner(profile.id);
+  // Scoring is enrichment over the owner's own evidence; a failure there
+  // must degrade to the persisted snapshot, never 500 the identity page.
+  let recomputed: Awaited<ReturnType<typeof recomputeProfessionalTrustForOwner>> = null;
+  try {
+    recomputed = await recomputeProfessionalTrustForOwner(profile.id);
+  } catch { recomputed = null; }
   const [persisted] = recomputed ? [null] : await db.select({
     professionalTrustScore: specialistPrivateProfiles.professionalTrustScore,
     professionalTrustBreakdown: specialistPrivateProfiles.professionalTrustBreakdown,
@@ -166,7 +171,7 @@ export async function GET(req: NextRequest) {
     photoKind: r.photoKind,
     status: r.status,
     rejectionReason: r.rejectionReason,
-    submittedAt: r.submittedAt.toISOString(),
+    submittedAt: r.submittedAt?.toISOString() ?? "",
     reviewedAt: r.reviewedAt?.toISOString() ?? null,
     fileUrl: accessUrlForFile(r.fileId),
   } : null;
@@ -214,14 +219,14 @@ export async function GET(req: NextRequest) {
         id: e.id,
         eventType: e.eventType,
         titleFa: e.titleFa,
-        createdAt: e.createdAt.toISOString(),
+        createdAt: e.createdAt?.toISOString() ?? "",
         isPublic: e.isPublic,
       })),
       verificationEvents: verifEvents.map(e => ({
         fromStatus: e.fromStatus,
         toStatus: e.toStatus,
         reason: e.reason,
-        createdAt: e.createdAt.toISOString(),
+        createdAt: e.createdAt?.toISOString() ?? "",
       })),
       restrictions: {
         isLimited: (bookingStats as any)?.isBookingLimited || false,
@@ -271,7 +276,7 @@ export async function GET(req: NextRequest) {
         reviewStatus: p.reviewStatus,
         rejectionReason: p.rejectionReason,
         reviewedAt: p.reviewedAt?.toISOString() ?? null,
-        submittedAt: p.createdAt.toISOString(),
+        submittedAt: p.createdAt?.toISOString() ?? "",
       })),
       documents: documentRows.map((d) => ({
         id: d.id,
@@ -281,7 +286,7 @@ export async function GET(req: NextRequest) {
         expiresAt: d.expiresAt?.toISOString() ?? null,
         rejectionReason: d.rejectionReason,
         reviewedAt: d.reviewedAt?.toISOString() ?? null,
-        submittedAt: d.submittedAt.toISOString(),
+        submittedAt: d.submittedAt?.toISOString() ?? "",
       })),
     }
   });
