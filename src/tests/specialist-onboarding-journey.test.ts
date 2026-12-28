@@ -350,7 +350,7 @@ describe("legacy identity documents retire once identity is approved", () => {
     }
     assert.match(review, /resolveIdentityReviewStatus/);
     assert.match(review, /specialistOnboardingIdentity/, "review reads live evidence before recomputing");
-    const page = read("src/app/specialist/qualifications/page.tsx");
+    const page = read("src/app/specialist/profile/page.tsx");
     assert.match(page, /visibleDocumentRequirements/, "qualifications filters retired identity cards");
     assert.match(page, /IDENTITY_REQUIRED_DOCUMENT_TYPES/);
   });
@@ -441,7 +441,7 @@ describe("onboarding journey derivation (DB facts only)", () => {
   test("source contracts: step-advance navigation uses fresh facts, fail-closed", () => {
     const services = read("src/app/specialist/services/page.tsx");
     assert.match(services, /firstIncompleteSpecialistOnboardingPath/);
-    assert.match(services, /router\.replace\("\/specialist\/dashboard"\)/, "Mission 9: saved setup enters the dashboard directly");
+    assert.match(services, /router\.replace\("\/specialist\/trust"\)/, "saved setup continues to the identity & competency page (funnel step)");
     assert.doesNotMatch(services, /router\.replace\("\/specialist\/verification/);
     assert.match(services, /\/api\/specialists\/me\/onboarding/, "next step comes from a fresh facts read");
     const verification = read("src/app/specialist/verification/SpecialistOnboardingVerification.tsx");

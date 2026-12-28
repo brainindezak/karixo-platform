@@ -37,6 +37,7 @@ interface AdminSpecialist {
   isAvailable: boolean;
   skills: string[];
   documents: Array<{ id: string; documentType: string; status: string; expiresAt?: string | null; fileUrl?: string | null }>;
+  licenseRequiredServices: string[];
   personnelPhoto: null | { id: string; photoKind: string; status: string; rejectionReason: string | null; submittedAt: string; reviewedAt: string | null; fileUrl: string | null };
   portfolio: Array<{ id: string; title: string; description: string | null; imageUrl: string | null; reviewStatus: string; rejectionReason: string | null; createdAt: string }>;
   qualifications: {
@@ -419,6 +420,8 @@ export default function AdminSpecialistsPage() {
             {visibleSpecialists.map((spc) => {
               const meta = statusMeta[spc.verificationStatus] || statusMeta.pending;
               const pendingDocs = spc.documents.filter((d) => d.status === "pending");
+              const pendingLicenseDocs = pendingDocs.filter((d) => d.documentType === "license");
+              const licenseRequiredPending = pendingLicenseDocs.length > 0 && (spc.licenseRequiredServices?.length ?? 0) > 0;
               const pendingPortfolio = (spc.portfolio ?? []).filter((item) => item.reviewStatus === "pending");
               const photoPending = spc.personnelPhoto?.status === "pending";
               const reviewCount = (spc.qualifications?.reviewRequired ?? 0);
@@ -469,6 +472,18 @@ export default function AdminSpecialistsPage() {
                         <span className="font-normal">بدون مدرک</span>
                       )}
                     </span>
+                    {(spc.licenseRequiredServices?.length ?? 0) > 0 && (
+                      <span className={chipClass} title={`خدمت‌های نیازمند مجوز قانونی: ${spc.licenseRequiredServices.join("، ")}`}>
+                        مجوز خدمت
+                        {licenseRequiredPending ? (
+                          <Badge variant="danger" size="sm">الزامی — در انتظار بررسی</Badge>
+                        ) : spc.documents.some((d) => d.documentType === "license" && d.status === "approved") ? (
+                          <Badge variant="success" size="sm">تایید شده</Badge>
+                        ) : (
+                          <Badge variant="danger" size="sm">الزامی — ارسال نشده</Badge>
+                        )}
+                      </span>
+                    )}
                     {spc.personnelPhoto && (
                       <span className={chipClass} title={spc.personnelPhoto.photoKind === "profile" ? "عکس پروفایل؛ پس از تأیید در سایت منتشر می‌شود" : "عکس پرسنلی خصوصی؛ هرگز در سایت منتشر نمی‌شود"}>
                         {spc.personnelPhoto.photoKind === "profile" ? "عکس پروفایل" : "عکس پرسنلی خصوصی"}
@@ -619,19 +634,24 @@ export default function AdminSpecialistsPage() {
           )}
           <h3 className="flex items-center gap-2 pt-1 font-bold text-text">
             <FileText size={15} aria-hidden="true" />
-            مدارک حرفه‌ای
+            مدارک و مجوزهای متخصص
           </h3>
-          {reviewTarget?.documents.length === 0 ? (
-            <p className="text-text-muted text-center py-4">مدرکی توسط این متخصص بارگذاری نشده است.</p>
-          ) : (
-            reviewTarget?.documents.map((doc) => {
+          {(() => {
+            const docs = reviewTarget?.documents ?? [];
+            const requiredNames = reviewTarget?.licenseRequiredServices ?? [];
+            const isRequiredLicense = (d: AdminSpecialist["documents"][number]) =>
+              d.documentType === "license" && requiredNames.length > 0;
+            const licenseDocs = docs.filter(isRequiredLicense);
+            const otherDocs = docs.filter((d) => !isRequiredLicense(d));
+            const renderDoc = (doc: AdminSpecialist["documents"][number], required: boolean) => {
               const meta = statusMeta[doc.status] || statusMeta.pending;
               return (
-                <div key={doc.id} className="rounded-2xl border border-border bg-surface p-4">
+                <div key={doc.id} className={`rounded-2xl border bg-surface p-4 ${required ? "border-2 border-danger/50" : "border-border"}`}>
                   <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-2">
-                      <FileText size={15} className="text-accent" />
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <FileText size={15} className={required ? "text-danger" : "text-accent"} />
                       <span className="font-bold text-text text-xs">{DOC_LABELS[doc.documentType] || doc.documentType}</span>
+                      {required && <Badge variant="danger" size="sm">الزامی</Badge>}
                       <Badge variant={meta.variant} size="sm">{meta.label}</Badge>
                     </div>
                     {doc.expiresAt && (
@@ -669,8 +689,37 @@ export default function AdminSpecialistsPage() {
                   </div>
                 </div>
               );
-            })
-          )}
+            };
+            if (docs.length === 0) {
+              return <p className="text-text-muted text-center py-4">مدرکی توسط این متخصص بارگذاری نشده است.</p>;
+            }
+            return (
+              <>
+                {licenseDocs.length > 0 && (
+                  <>
+                    <div className="rounded-2xl border border-danger/40 bg-danger/5 p-3 space-y-1">
+                      <h4 className="font-black text-text text-xs flex items-center gap-2">
+                        <FileText size={14} className="text-danger" />
+                        مجوزهای الزامی خدمات: {requiredNames.join("، ")}
+                      </h4>
+                      <p className="text-[11px] leading-5 text-text-muted">
+                        این خدمت‌ها طبق طبقه‌بندی کاریکسو نیازمند مجوز قانونی‌اند؛ پروانهٔ زیر مجوز الزامی آن‌هاست و تا تأیید آن، صلاحیت خدمت کامل نمی‌شود. با اولویت بررسی شود.
+                      </p>
+                    </div>
+                    {licenseDocs.map((doc) => renderDoc(doc, true))}
+                  </>
+                )}
+                {otherDocs.length > 0 && (
+                  <>
+                    {licenseDocs.length > 0 && (
+                      <h4 className="font-bold text-text text-xs pt-1">سایر مدارک</h4>
+                    )}
+                    {otherDocs.map((doc) => renderDoc(doc, false))}
+                  </>
+                )}
+              </>
+            );
+          })()}
           {reviewTarget?.documents.some((doc) => doc.status === "pending") && (
             <Button
               size="sm"

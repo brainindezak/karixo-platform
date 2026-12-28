@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -81,7 +81,17 @@ const providerErrorMessages: Record<string, string> = {
  *   3. Personnel photo — private upload reviewed by an admin. Deliberately
  *      NOT an activation prerequisite: steps 1 + 2 alone activate the panel.
  */
-export function SpecialistOnboardingVerification() {
+export function SpecialistOnboardingVerification({
+  beforePersonnelPhoto,
+}: {
+  /**
+   * Optional block rendered between the identity inquiries (Shahkar +
+   * PersonInfo) and the personnel-photo upload — the merged
+   * «احراز هویت و صلاحیت خدمت» page places the mandatory service-license
+   * box there, at the end of the identity steps and before the photo.
+   */
+  beforePersonnelPhoto?: ReactNode;
+} = {}) {
   const [identityState, setIdentityState] = useState<IdentityState | null>(null);
   const [onboardingFacts, setOnboardingFacts] = useState<OnboardingFacts | null>(null);
   const [photo, setPhoto] = useState<PersonnelPhoto>(null);
@@ -581,11 +591,16 @@ export function SpecialistOnboardingVerification() {
         )}
       </section>
 
-      {/* ─── Step 3: Personnel photo (optional, non-blocking) ────────── */}
+      {/* Mandatory per-service license box (only for regulated services) —
+          rendered by the merged identity page at the end of the identity
+          steps, BEFORE the personnel-photo upload. */}
+      {beforePersonnelPhoto}
+
+      {/* ─── Step 3: Personnel photo ────────── */}
       <section className="surface-card space-y-3 p-5" aria-labelledby="personnel-photo-title">
-        <h2 id="personnel-photo-title" className="text-base font-bold text-text">عکس پرسنلی (اختیاری — فقط برای اعتماد بیشتر)</h2>
+        <h2 id="personnel-photo-title" className="text-base font-bold text-text">عکس پرسنلی و تایید چهره</h2>
         <p className="text-sm leading-7 text-text-secondary">
-          عکس پرسنلی شما کاملاً خصوصی می‌ماند و هرگز به‌صورت عمومی نمایش داده نمی‌شود؛ پس از بررسی ادمین، برچسب «عکس پرسنلی بررسی شده» می‌گیرید. فعالیت شما به این عکس وابسته نیست و می‌توانید آن را هر وقت خواستید ارسال کنید. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
+          عکس پرسنلی شما کاملاً خصوصی می‌ماند و هرگز به‌صورت عمومی نمایش داده نمی‌شود؛ پس از بررسی کارشناس، برچسب «عکس پرسنلی بررسی‌شده» می‌گیرید و امتیاز اعتماد این بخش کامل می‌شود. قالب‌های مجاز JPEG، PNG و WebP و سقف حجم ۵ مگابایت است.
         </p>
         {factsReadFailed ? (
           <Alert tone="warning" title="وضعیت خدمات دریافت نشد">

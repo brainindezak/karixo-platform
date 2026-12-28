@@ -381,7 +381,7 @@ console.log("\n══════ 46. PHASE 4 — WORKFLOWS, PRICING, ONBOARDING
     (() => {
       const hrefs = [...railSrc.matchAll(/href: "(\/[^"]+)"/g)].map((m) => m[1]);
       return hrefs.length >= 3 && hrefs.every((h) =>
-        existsSync(join(process.cwd(), "src/app", h.replace(/^\/+/, ""), "page.tsx"))
+        existsSync(join(process.cwd(), "src/app", h.replace(/^\/+/, "").split("#")[0], "page.tsx"))
       );
     })(), [...railSrc.matchAll(/href: "(\/[^"]+)"/g)].map((m) => m[1]));
 

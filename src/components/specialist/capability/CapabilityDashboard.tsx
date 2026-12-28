@@ -256,8 +256,8 @@ export function CapabilityDashboard() {
         <SectionHeader
           icon={<Route size={16} />}
           title="مسیر فعالیت شما"
-          href="/specialist/qualifications"
-          hrefLabel="احراز صلاحیت خدمات"
+          href="/specialist/trust#competency"
+          hrefLabel="احراز هویت و صلاحیت خدمات"
         />
         {loading ? (
           <div className="grid gap-3 md:grid-cols-2">

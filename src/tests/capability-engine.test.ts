@@ -272,7 +272,7 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
     CAPABILITY_REGISTRY.filter((d) => d.href).every((d) => {
       const href = d.href as string;
       // Dynamic/external-ish targets are exempt: /register?role=… and /support.
-      const path = href.split("?")[0].replace(/^\/+/, "");
+      const path = href.split(/[?#]/)[0].replace(/^\/+/, "");
       const candidates = [
         join(process.cwd(), "src/app", path, "page.tsx"),
         join(process.cwd(), "src/app", path, "page.jsx"),
@@ -685,7 +685,7 @@ console.log(`   fixtures: LOW=${LOW_SERVICE.slug} LICENSED=${LICENSED_SERVICE.sl
   // specialist can actually act, and that page must exist.
   check("4b. every next action points at a real page in the app router",
     Object.values(NEXT_ACTION_FOR_CODE).every((action) => {
-      const path = action.href.split("?")[0].replace(/^\/+/, "");
+      const path = action.href.split(/[?#]/)[0].replace(/^\/+/, "");
       const file = join(process.cwd(), "src/app", path, "page.tsx");
       try {
         readFileSync(file);

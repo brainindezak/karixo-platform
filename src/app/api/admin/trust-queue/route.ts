@@ -1,13 +1,16 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
 import {
   specialistPersonnelPhotos,
   specialistPortfolio,
   specialistProfiles,
+  specialistServices,
+  services,
   users,
   verificationDocuments,
 } from "@/db/schema";
+import { resolveRiskProfiles } from "@/db/catalog";
 import { withStaffAccess } from "@/app/api/_lib/authorization";
 import { accessUrlForFile, storedFileIdFromAccessPath } from "@/app/api/_lib/files";
 
@@ -68,6 +71,38 @@ export async function GET(req: NextRequest) {
     ]);
 
     const nameOf = (n: string | null, l: string | null) => `${n ?? ""} ${l ?? ""}`.trim() || "متخصص";
+
+    // Which pending license uploads satisfy a MANDATORY service license?
+    // Derived server-side from the specialist's claimed services through the
+    // same risk resolver every gate uses — never from client input. Only
+    // specialists with a pending license document are resolved (batch).
+    const licenseSpecialistIds = [...new Set(
+      documents.filter((d) => d.documentType === "license").map((d) => d.specialistId),
+    )];
+    const licenseServicesBySpecialist = new Map<string, string[]>();
+    if (licenseSpecialistIds.length > 0) {
+      const claimed = await db
+        .select({
+          specialistId: specialistServices.specialistId,
+          serviceId: services.id,
+          serviceSlug: services.slug,
+          serviceName: services.name,
+        })
+        .from(specialistServices)
+        .innerJoin(services, eq(specialistServices.serviceId, services.id))
+        .where(inArray(specialistServices.specialistId, licenseSpecialistIds));
+      const riskMap = await resolveRiskProfiles(
+        db,
+        claimed.map((c) => ({ id: c.serviceId, slug: c.serviceSlug, name: c.serviceName })),
+      );
+      for (const c of claimed) {
+        if (riskMap.get(c.serviceId)?.profile?.requiresLicense) {
+          const names = licenseServicesBySpecialist.get(c.specialistId) ?? [];
+          names.push(c.serviceName);
+          licenseServicesBySpecialist.set(c.specialistId, names);
+        }
+      }
+    }
     return NextResponse.json({
       success: true,
       data: {
@@ -98,6 +133,12 @@ export async function GET(req: NextRequest) {
           documentType: d.documentType,
           fileUrl: d.fileUrl,
           submittedAt: d.submittedAt.toISOString(),
+          // Licence uploads that discharge a mandatory per-service license
+          // requirement are flagged (with the service names) so the reviewer
+          // sees the «الزامی» stakes before deciding.
+          isLicenseRequired: d.documentType === "license" &&
+            (licenseServicesBySpecialist.get(d.specialistId)?.length ?? 0) > 0,
+          licenseServices: licenseServicesBySpecialist.get(d.specialistId) ?? [],
         })),
       },
     }, { headers: PRIVATE_HEADERS });

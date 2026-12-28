@@ -394,11 +394,11 @@ export default function SpecialistServicesPage() {
             const factsBody = await factsResponse.json().catch(() => null);
             const facts = factsBody?.success ? factsBody.data?.facts : null;
             const nextPath = facts ? firstIncompleteSpecialistOnboardingPath(facts) : null;
-            // Mission 9: the service setup IS the whole mandatory onboarding.
-            // Once it is saved the specialist enters the dashboard directly;
-            // identity/photos/documents are optional trust steps afterwards.
+            // Funnel: registration ← service + delivery-method choice ←
+            // «احراز هویت و صلاحیت خدمت» page. Once the service setup is
+            // saved, the specialist lands on the identity page next.
             if (nextPath === null && facts) {
-              router.replace("/specialist/dashboard");
+              router.replace("/specialist/trust");
             }
             // nextPath === "/specialist/services": the incomplete step is
             // still this page (config not valid yet) — staying is correct.
@@ -448,9 +448,9 @@ export default function SpecialistServicesPage() {
       <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 space-y-6 flex-1 w-full min-w-0">
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <p className="text-xs text-zinc-300 leading-relaxed">
-            یک خدمت اصلی را از طبقه‌بندی فعال کاریکسو انتخاب کنید و فقط نحوهٔ ارائهٔ همان خدمت را تنظیم کنید. سطح احراز صلاحیت آن خدمت مشخص می‌شود و می‌توانید وضعیت را در{" "}
-            <Link href="/specialist/qualifications" className="font-bold text-blue-400 hover:underline">
-              صفحهٔ احراز صلاحیت خدمات
+            یک خدمت اصلی را از طبقه‌بندی فعال کاریکسو انتخاب کنید و فقط نحوهٔ ارائهٔ همان خدمت را تنظیم کنید. پس از ذخیره، مستقیم به صفحهٔ «احراز هویت و صلاحیت خدمت» می‌روید؛ سطح احراز صلاحیت و مجوز احتمالی لازم برای آن خدمت در{" "}
+            <Link href="/specialist/trust#competency" className="font-bold text-blue-400 hover:underline">
+              همان صفحه
             </Link>{" "}
             دنبال کنید. شیوه پرداخت توسط کاریکسو تعیین می‌شود.
           </p>
@@ -761,7 +761,7 @@ export default function SpecialistServicesPage() {
                 نحوهٔ ارائهٔ خدمت ذخیره شد
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
-                ثبت‌نام شما کامل شد و فعالیتتان آزاد است. احراز هویت، عکس و مدارک را هر وقت خواستید از «مرکز اعتماد و اعتبار حرفه‌ای» تکمیل کنید؛ این مراحل اختیاری‌اند و فقط امتیاز اعتمادتان را بالا می‌برند.
+                ثبت‌نام شما کامل شد. مرحلهٔ بعد، احراز هویت و صلاحیت خدمت است: هویت، مدارک و مجوز قانونی لازم برای خدمتتان را در صفحهٔ «احراز هویت و صلاحیت خدمت» تکمیل کنید تا صلاحیت خدمتتان ثبت شود.
               </p>
               {formDirty ? (
                 <p className="mt-3 text-[11px] font-bold text-amber-300">

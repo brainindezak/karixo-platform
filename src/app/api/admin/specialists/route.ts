@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { users, specialistProfiles, verificationDocuments, storedFiles, specialistServiceQualifications, specialistPersonnelPhotos, specialistPortfolio } from "@/db/schema";
+import { users, specialistProfiles, verificationDocuments, storedFiles, specialistServiceQualifications, specialistServices, services, specialistPersonnelPhotos, specialistPortfolio } from "@/db/schema";
 import { requireStaffAccess } from "../../_lib/authorization";
 import { accessUrlForFile, storedFileIdFromAccessPath } from "../../_lib/files";
 import { effectiveDocumentStatus } from "@/core/trust/documentValidity";
+import { resolveRiskProfiles } from "@/db/catalog";
 import { isAllowedUploadMime } from "@/services/storage/file-limits";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
 
@@ -180,6 +181,37 @@ export async function GET(req: NextRequest) {
       portfolioByProfile.set(item.specialistId, list);
     }
 
+    // Claimed services that carry a MANDATORY legal-license requirement
+    // (server-derived via the shared risk resolver). The review dialog uses
+    // these names to mark a license upload as «مجوز الزامی خدمت» instead of
+    // an ordinary optional document.
+    const licenseRequiredByProfile = new Map<string, string[]>();
+    if (profileIds.length) {
+      const claimedRows = await db
+        .select({
+          specialistId: specialistServices.specialistId,
+          serviceId: services.id,
+          serviceSlug: services.slug,
+          serviceName: services.name,
+        })
+        .from(specialistServices)
+        .innerJoin(services, eq(specialistServices.serviceId, services.id))
+        .where(inArray(specialistServices.specialistId, profileIds));
+      if (claimedRows.length) {
+        const riskMap = await resolveRiskProfiles(
+          db,
+          claimedRows.map((c) => ({ id: c.serviceId, slug: c.serviceSlug, name: c.serviceName })),
+        );
+        for (const c of claimedRows) {
+          if (riskMap.get(c.serviceId)?.profile?.requiresLicense) {
+            const names = licenseRequiredByProfile.get(c.specialistId) ?? [];
+            names.push(c.serviceName);
+            licenseRequiredByProfile.set(c.specialistId, names);
+          }
+        }
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: rows.map((r) => {
@@ -247,6 +279,10 @@ export async function GET(req: NextRequest) {
             rejectionReason: item.rejectionReason,
             createdAt: item.createdAt.toISOString(),
           })),
+          // Names of claimed services whose activity legally requires a
+          // license — a «license» document from this specialist is then the
+          // mandatory صلاحیت‌نامه, reviewed with priority context.
+          licenseRequiredServices: licenseRequiredByProfile.get(r.profile.id) ?? [],
           qualifications: {
             approved: qualCount(r.profile.id, "approved"),
             pending: qualCount(r.profile.id, "pending"),

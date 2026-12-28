@@ -87,14 +87,14 @@ function TrustSuggestionsCard() {
         </ul>
       )}
       <Link href="/specialist/trust" className="inline-flex items-center gap-1 text-[11px] font-bold text-accent hover:underline">
-        رفتن به مرکز اعتماد و اعتبار حرفه‌ای
+        رفتن به احراز هویت و صلاحیت خدمت
         <ChevronLeft size={12} />
       </Link>
     </div>
   );
 }
 
-// ─── Permanent احراز صلاحیت entry point on the specialist dashboard ──────────
+// ─── Permanent احراز هویت و صلاحیت entry point on the specialist dashboard ───
 // So a specialist who closed the verification flow is never lost: they always
 // see which services need qualification, the current status and the next
 // action, with a direct link to continue.
@@ -117,7 +117,7 @@ function QualificationCenterCard({
 
   return (
     <Link
-      href="/specialist/qualifications"
+      href="/specialist/trust#competency"
       onClick={playClickTick}
       className="surface-card surface-card-hover card-lift block p-5"
     >
@@ -132,7 +132,7 @@ function QualificationCenterCard({
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm font-bold text-text">احراز صلاحیت خدمات</h2>
+              <h2 className="text-sm font-bold text-text">احراز هویت و صلاحیت خدمات</h2>
               {total > 0 && (
                 <Badge variant={allClear ? "success" : "warning"} size="sm">
                   {approved.toLocaleString("fa-IR")} از {total.toLocaleString("fa-IR")} تایید‌شده

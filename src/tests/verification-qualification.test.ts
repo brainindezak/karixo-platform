@@ -1041,7 +1041,7 @@ function testVerificationPolicyResolver() {
     !/body\?\.(required|risk|approved)/.test(documentsRoute) && !/body\.(required|risk|approved)/.test(documentsRoute)
   );
   const verificationPage = readFileSync(
-    join(process.cwd(), "src/app/specialist/verification/page.tsx"),
+    join(process.cwd(), "src/app/specialist/trust/page.tsx"),
     "utf8"
   );
   const onboardingComponent = readFileSync(
@@ -1049,9 +1049,10 @@ function testVerificationPolicyResolver() {
     "utf8"
   );
   const qualificationsPage = readFileSync(
-    join(process.cwd(), "src/app/specialist/qualifications/page.tsx"),
+    join(process.cwd(), "src/app/specialist/profile/page.tsx"),
     "utf8"
   );
+  const trustPage = verificationPage;
   check(
     "4c. verification page delegates to the server-gated live identity and private-photo flow",
     verificationPage.includes("SpecialistOnboardingVerification") &&
@@ -1073,19 +1074,19 @@ function testVerificationPolicyResolver() {
   );
   check(
     "4c. evidence actionability: history/portfolio route to profile, references route to qualifications (status)",
-    qualificationsPage.includes('evidence.kind === "history"') &&
-      qualificationsPage.includes('evidence.key.startsWith("portfolio:")') &&
-      qualificationsPage.includes('href: "/specialist/profile"') &&
-      qualificationsPage.includes('href: "/specialist/qualifications"') &&
-      qualificationsPage.includes("بررسی وضعیت تاییدیه"),
+    trustPage.includes('evidence.kind === "history"') &&
+      trustPage.includes('evidence.key.startsWith("portfolio:")') &&
+      trustPage.includes('href: "/specialist/profile"') &&
+      trustPage.includes('href: "#competency"') &&
+      trustPage.includes("بررسی وضعیت تاییدیه"),
     "evidence routing"
   );
   check(
     "4c. optional evidence is never labeled as required (اختیاری / در صورت وجود)",
-    qualificationsPage.includes("اختیاری / در صورت وجود") &&
-      qualificationsPage.includes("evidence.done ? (") &&
-      qualificationsPage.includes(": evidence.required ? (") &&
-      qualificationsPage.includes("لازم است"),
+    trustPage.includes("اختیاری / در صورت وجود") &&
+      trustPage.includes("evidence.done ? (") &&
+      trustPage.includes(": evidence.required ? (") &&
+      trustPage.includes("لازم است"),
     "optional evidence label"
   );
 }
