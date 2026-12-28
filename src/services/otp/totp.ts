@@ -203,28 +203,39 @@ export function decryptTotpSecretForTest(payload: string): string {
   return decryptSecret(payload);
 }
 
-/** Consumes one authenticator time step for step-up, globally across sessions/intents. */
-export async function claimTotpStepUp(c: PoolClient, userId: string, token: string) {
-  if (!/^\d{6}$/.test(token)) return false;
+export type TotpStepUpClaim = "ok" | "reused" | "invalid";
+
+/**
+ * Consumes one authenticator time step for step-up, globally across
+ * sessions/intents. The shared one-use counter (karixo_auth_totp_claim)
+ * means a cryptographically VALID code from an already-claimed window —
+ * e.g. the very code that just activated enrollment or completed login —
+ * is a replay, not a typo. Reporting it distinctly lets the UI ask for a
+ * fresh code instead of claiming the code itself is wrong.
+ */
+export async function claimTotpStepUp(c: PoolClient, userId: string, token: string): Promise<TotpStepUpClaim> {
+  if (!/^\d{6}$/.test(token)) return "invalid";
   const xid = (await c.query<{ xid: string }>("SELECT txid_current()::text AS xid")).rows[0]?.xid;
-  if (!xid) return false;
+  if (!xid) return "invalid";
   const nonce = randomUUID();
   const statePayload = `karixo.auth.totp.state.v1|${xid}|${nonce}|${userId}`;
   const stateSignature = signRlsDatabaseAction(statePayload);
   const { rows: [row] } = await c.query<{ secret_encrypted: string; last_step_up_counter: string | null }>(
     "SELECT * FROM public.karixo_auth_totp_state($1,$2::bigint,$3::uuid,$4)", [userId,xid,nonce,stateSignature]);
-  if (!row) return false;
+  if (!row) return "invalid";
   let timeStep: number;
   try {
     const result = await verify({ token, secret: decryptSecret(row.secret_encrypted), epochTolerance:TOTP_WINDOW*TOTP_PERIOD_SECONDS });
-    if (!result.valid || !("timeStep" in result) || typeof result.timeStep !== "number" ||
-      (row.last_step_up_counter!==null && result.timeStep<=Number(row.last_step_up_counter))) return false;
+    if (!result.valid || !("timeStep" in result) || typeof result.timeStep !== "number") return "invalid";
+    if (row.last_step_up_counter!==null && result.timeStep<=Number(row.last_step_up_counter)) return "reused";
     timeStep=result.timeStep;
-  } catch { return false; }
+  } catch { return "invalid"; }
   const claimNonce = randomUUID();
   const claimPayload = `karixo.auth.totp.claim.v1|${xid}|${claimNonce}|${userId}|${timeStep}|false`;
   const claimSignature = signRlsDatabaseAction(claimPayload);
   const claimed=await c.query<{claimed:boolean}>("SELECT public.karixo_auth_totp_claim($1,$2::bigint,false,$3::bigint,$4::uuid,$5) AS claimed",
     [userId,timeStep,xid,claimNonce,claimSignature]);
-  return claimed.rows[0]?.claimed===true;
+  // The counter was free when checked above; a false here means it was
+  // consumed concurrently (or enrollment state changed) — same outcome.
+  return claimed.rows[0]?.claimed===true ? "ok" : "reused";
 }

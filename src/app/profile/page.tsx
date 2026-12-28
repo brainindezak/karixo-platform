@@ -12,7 +12,7 @@ import { AppPage } from "@/components/layout/AppPage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
-import { processImage, uploadImage } from "@/core/utils/image";
+import { processImage, uploadImageDetailed } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface ProfileForm {
@@ -46,6 +46,7 @@ export default function ProfilePage() {
   const [draft, setDraft] = useState<ProfileForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [avatar, setAvatar] = useState<string | null>(user?.avatarUrl ?? null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [locationLoaded, setLocationLoaded] = useState(false);
   // Specialists: legal name comes from the PersonInfo inquiry and is locked.
@@ -102,9 +103,33 @@ export default function ProfilePage() {
     playClickTick();
     try {
       const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
-      const url = await uploadImage(processed.blob, "avatars", authHeaders);
+      if (role === "specialist") {
+        // Specialist photos publish only after trust-center review: stage
+        // the upload privately (folder "avatar") and submit it as a pending
+        // profile photo instead of trying to set avatarUrl directly (the
+        // API rejects that with PHOTO_REVIEW_REQUIRED by design).
+        const staged = await uploadImageDetailed(processed.blob, "avatar", authHeaders);
+        if (!staged.url) {
+          showToast("error", staged.message || "خطا در بارگذاری تصویر");
+          return;
+        }
+        const res = await fetch("/api/specialists/me/personnel-photo", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...authHeaders() },
+          body: JSON.stringify({ fileUrl: staged.url, photoKind: "profile" }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok) {
+          setAvatarPreview(processed.url);
+          showToast("success", "عکس پروفایل ثبت شد و پس از بررسی مرکز اعتماد نمایش داده می‌شود");
+        } else {
+          showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
+        }
+        return;
+      }
+      const { url, message } = await uploadImageDetailed(processed.blob, "avatars", authHeaders);
       if (!url) {
-        showToast("error", "خطا در بارگذاری تصویر");
+        showToast("error", message || "خطا در بارگذاری تصویر");
         return;
       }
       const res = await fetch("/api/users/profile", {
@@ -139,6 +164,7 @@ export default function ProfilePage() {
       });
       if (res.ok) {
         setAvatar(null);
+        setAvatarPreview(null);
         syncLocalUser({ avatarUrl: null });
         showToast("success", "تصویر پروفایل حذف شد");
       } else {

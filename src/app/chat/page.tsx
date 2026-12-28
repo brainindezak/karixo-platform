@@ -77,6 +77,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
   const [presenceRevision, setPresenceRevision] = useState(0);
   const [personalBusy, setPersonalBusy] = useState(false);
   const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
+  const [removeTargetId, setRemoveTargetId] = useState<string | null>(null);
   const router = useRouter();
   const [inChatSearch, setInChatSearch] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -133,13 +134,6 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
       if (action === "share-presence") setPresenceRevision((revision) => revision + 1);
       if (action === "archive") { setArchived(true); }
       if (action === "restore") { setArchived(false); }
-      if (action === "remove") {
-        // «حذف این گفتگو»: hidden from MY lists only (server-side, survives
-        // refresh/re-login). Leave the thread view immediately.
-        showToast("success", "این گفتگو از فهرست شما حذف شد");
-        router.replace("/chat");
-        return;
-      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.conversations.messages(activeId, userId) }),
@@ -147,6 +141,28 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
       showToast("success", "تنظیم گفتگو ذخیره شد");
     } catch (error) { showToast("error", error instanceof Error ? error.message : "خطا در ذخیره تنظیم گفتگو"); }
     finally { setPersonalBusy(false); }
+  };
+  // «حذف این گفتگو» for ANY listed conversation (header menu or list row):
+  // server-side per-user removal — hidden from MY lists only, survives
+  // refresh/re-login, counterpart untouched. Invalidates the inbox so the
+  // row disappears immediately; leaving the open thread only when the
+  // removed conversation is the one on screen.
+  const removeConversation = async (conversationId: string) => {
+    if (personalBusy) return;
+    setPersonalBusy(true);
+    try {
+      await apiMutate(`/api/chat/conversations/${encodeURIComponent(conversationId)}/personal`, {
+        headers: { "X-Karixo-Expected-User": userId }, body: { action: "remove" },
+      });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.conversations.forUser(userId) });
+      showToast("success", "این گفتگو از فهرست شما حذف شد");
+      if (conversationId === activeId) {
+        setActiveId(null);
+        router.replace("/chat");
+      }
+    } catch (error) {
+      showToast("error", error instanceof Error ? error.message : "حذف این گفتگو انجام نشد؛ دوباره تلاش کنید");
+    } finally { setPersonalBusy(false); }
   };
   useChatDeliveryReceipts(userId, activeId, personalEnabled && Boolean(activeConv) && !inChatSearch.trim() && !querySearch && !messagesQuery.isError, messagesQuery.data);
   useChatReadReceipts(userId, activeId, messageViewport, Boolean(activeConv) && !inChatSearch.trim() && !querySearch && !messagesQuery.isError, messagesQuery.data);
@@ -465,8 +481,9 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
               <div className="p-8 text-center text-xs text-text-muted">مکالمه‌ای یافت نشد</div>
             ) : (
               filteredConvs.map((conv) => (
+                <div key={conv.id} className="relative border-b border-border">
                 <button
-                  key={conv.id}
+                  type="button"
                   onClick={() => {
                     playClickTick();
                     setListPaused(false);
@@ -477,7 +494,7 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                     router.replace(`/chat?conversation=${encodeURIComponent(conv.id)}`, { scroll: false });
                     setActiveId(conv.id);
                   }}
-                  className={`flex w-full cursor-pointer items-start gap-3 border-b border-border p-4 text-right transition-all
+                  className={`flex w-full cursor-pointer items-start gap-3 p-4 text-right transition-all
                     ${activeId === conv.id ? "border-r-2 border-r-accent bg-surface" : "hover:bg-surface/60"}`}
                 >
                   <div className="relative shrink-0">
@@ -507,6 +524,23 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
                     </div>
                   </div>
                 </button>
+                {personalEnabled && (
+                  <button
+                    type="button"
+                    aria-label={`حذف گفتگو با ${conv.participantName}`}
+                    title="حذف این گفتگو"
+                    disabled={personalBusy}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRemoveTargetId(conv.id);
+                      setRemoveConfirmOpen(true);
+                    }}
+                    className="absolute bottom-2 left-2 rounded-lg p-1.5 text-text-faint transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-50"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                )}
+                </div>
               ))
             )}
             {conversationsQuery.hasNextPage && <Button className="m-3" size="sm" variant="outline" loading={conversationsQuery.isFetchingNextPage}
@@ -869,7 +903,9 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
         onClose={() => setRemoveConfirmOpen(false)}
         onConfirm={() => {
           setRemoveConfirmOpen(false);
-          void personalAction("remove");
+          const targetId = removeTargetId ?? activeId;
+          if (targetId) void removeConversation(targetId);
+          setRemoveTargetId(null);
         }}
         title="حذف این گفتگو"
         description="این گفتگو فقط از فهرست شما حذف می‌شود و برای طرف مقابل باقی می‌ماند. سوابق پیام‌ها و قرارداد در پلتفرم محفوظ است. اگر طرف مقابل پیام جدیدی بفرستد، گفتگو دوباره در فهرست شما نمایش داده می‌شود."

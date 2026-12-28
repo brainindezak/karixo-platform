@@ -182,6 +182,12 @@ async function main() {
     "booking_stats_event_receipts",
     "specialist_private_profiles",
     "user_auth_credentials",
+    // 0144 promoted the per-user chat personalization stores (owner-only RLS,
+    // written through the SECURITY DEFINER helper): they must not inherit the
+    // runtime table ACL any more than the stores above.
+    "chat_participant_state",
+    "chat_hidden_messages",
+    "chat_presence_leases",
   ]);
   // 0107 added the public marketplace listing view: the only user-facing route
   // to a specialist's name once `users` is RLS-protected. Its ACL is set by the
@@ -224,6 +230,16 @@ async function main() {
         p.tablename='stored_files'
         AND p.policyname IN ('karixo_specialist_avatar_public_select_guard','karixo_specialist_avatar_public_insert_guard')
         AND cardinality(p.roles)=1 AND p.roles[1] IN ('karixo_runtime','karixo_backend_api')
+      )
+      AND NOT (
+        -- 0144 (promoted from pending 0048): per-user message visibility is a
+        -- SELECT-only restrictive guard scoped solely to the authenticated
+        -- role; it never widens the legacy owner's access and the bridge
+        -- transition policy stays permissive for the old login.
+        p.tablename='messages'
+        AND p.policyname='messages_respect_personal_visibility'
+        AND cardinality(p.roles)=1 AND p.roles[1]='authenticated'
+        AND p.cmd='SELECT'
       )
   `, [legacy.oid]);
   if (restrictiveLegacyPolicies.rows[0].count) {

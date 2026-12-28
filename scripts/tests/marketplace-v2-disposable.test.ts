@@ -17,7 +17,8 @@
 // retirement (410) · R commission lock follows DB state in-session ·
 // S truthful system-settings surface (allowlisted runtime keys) ·
 // T per-user conversation removal (mission 3) · U workflow-aware order
-// buckets agree across request list + specialist summary (mission 3).
+// buckets agree across request list + specialist summary (mission 3) ·
+// V Super-Admin deletion via real step-up minting routes (supplementary).
 import assert from "node:assert/strict";
 import { realpathSync, statSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -175,6 +176,10 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       { archiveConversationForCompletion, maybeArchivePendingConversation },
       chatPersonalRoute,
       specialistSummaryRoute,
+      totpEnrollRoute,
+      totpVerifyRoute,
+      stepupTotpVerifyRoute,
+      { generate: totpGenerate },
     ] = await Promise.all([
       import("../../src/app/api/_lib/session-manager"),
       import("../../src/app/api/requests/route"),
@@ -208,6 +213,10 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
       import("../../src/app/api/_lib/chat-archive"),
       import("../../src/app/api/chat/conversations/[id]/personal/route"),
       import("../../src/app/api/specialists/me/summary/route"),
+      import("../../src/app/api/auth/totp/enroll/route"),
+      import("../../src/app/api/auth/totp/verify/route"),
+      import("../../src/app/api/auth/stepup/totp/verify/route"),
+      import("otplib"),
     ]);
     const { paymentGatewayService } = await import("../../src/services/payment/payment-service");
     pool = appPool;
@@ -1385,6 +1394,103 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     await readJson(sendArchivedU);
     const stillArchivedU = await admin.query(`SELECT archived_at FROM public.conversations WHERE id=$1`, [convT.id]);
     assert.ok(stillArchivedU.rows[0].archived_at, "thread stays archived after removal attempt");
+
+    // ── V: Super-Admin deletion via REAL step-up minting (supplementary) ──
+    // Scenario P seeds auth_step_ups rows directly in SQL; production admins
+    // mint assurance through the security-settings page instead, and were
+    // refused at DELETE. This scenario drives the actual routes the page
+    // calls — TOTP enroll → activate → step-up verify — with the super
+    // admin's OWN session, then performs the deletion through the real
+    // handler. Binding/expiry controls are re-checked on other sessions.
+    const sameOriginReqV = (url: string, key: string, method: string, body?: unknown) =>
+      new NextRequest(url, {
+        method,
+        headers: {
+          "content-type": "application/json", origin: "http://localhost",
+          "sec-fetch-site": "same-origin", ...asUser(key),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    const enrollResV = await totpEnrollRoute.POST(
+      sameOriginReqV("http://localhost/api/auth/totp/enroll", "adm", "POST", {}));
+    const enrollJsonV = await readJson(enrollResV);
+    assert.equal(enrollResV.status, 200, `totp enroll failed: ${JSON.stringify(enrollJsonV)}`);
+    const totpSecretV = enrollJsonV!.data.secret as string;
+    assert.ok(totpSecretV, "enrollment returns the one-time secret");
+    // Aligned epochs: activation claims time-step N (the shared one-use
+    // counter), so the step-up code must come from step N+1 — the same code
+    // reused inside one window is correctly rejected as a replay.
+    const baseEpochV = Math.floor(Date.now() / 1000 / 30) * 30;
+    const codeAtV = async (epoch: number) => String(await totpGenerate({ secret: totpSecretV, epoch }));
+    const activateResV = await totpVerifyRoute.POST(
+      sameOriginReqV("http://localhost/api/auth/totp/verify", "adm", "POST", { token: await codeAtV(baseEpochV) }));
+    const activateJsonV = await readJson(activateResV);
+    assert.equal(activateResV.status, 200, `totp activation failed: ${JSON.stringify(activateJsonV)}`);
+    // The activation code itself cannot be replayed as the step-up code:
+    // the shared one-use counter has consumed this window already. The
+    // denial must say so plainly instead of calling the code wrong.
+    const reusedResV = await stepupTotpVerifyRoute.POST(
+      sameOriginReqV("http://localhost/api/auth/stepup/totp/verify", "adm", "POST", { token: await codeAtV(baseEpochV) }));
+    assert.equal(reusedResV.status, 400, "replayed activation code must be refused at step-up");
+    assert.equal((await readJson(reusedResV))?.error, "TOTP_REUSED");
+    const stepResV = await stepupTotpVerifyRoute.POST(
+      sameOriginReqV("http://localhost/api/auth/stepup/totp/verify", "adm", "POST", { token: await codeAtV(baseEpochV + 30) }));
+    const stepJsonV = await readJson(stepResV);
+    assert.equal(stepResV.status, 200, `step-up mint failed: ${JSON.stringify(stepJsonV)}`);
+    const stepRowsV = await admin.query(
+      `SELECT count(*)::int n FROM public.auth_step_ups WHERE user_id=$1 AND intent_hash IS NULL AND consumed_at IS NULL AND expires_at > now()`, [adm]);
+    assert.ok(stepRowsV.rows[0].n >= 1, "minted step-up row is live for the admin session");
+
+    const delTargetV = `v2_delv_${sfx}`, delPhoneV = phoneFor(21);
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES
+      ($1,$2,'client',true,true,now())`, [delTargetV, delPhoneV]);
+    await admin.query(`INSERT INTO public.client_profiles(id,user_id) VALUES ($1,$2)`, [`v2_delvp_${sfx}`, delTargetV]);
+    const delTokenV = (await createSession({ userId: delTargetV })).token;
+    assert.ok(delTokenV, "target session created before deletion");
+    const delResV = await adminUsersRoute.DELETE(
+      jsonReq(`http://localhost/api/admin/users/${delTargetV}`, "adm", "DELETE",
+        { reason: "حذف آزمایشی مسیر واقعی مدیر ارشد", confirmation: "حذف حساب" }),
+      { params: Promise.resolve({ id: delTargetV }) });
+    const delJsonV = await readJson(delResV);
+    assert.equal(delResV.status, 200, `deletion after real step-up failed: ${JSON.stringify(delJsonV)}`);
+    const targetRowV = (await admin.query(`SELECT deleted_at, phone FROM public.users WHERE id=$1`, [delTargetV])).rows[0];
+    assert.ok(targetRowV.deleted_at, "target anonymized after real step-up deletion");
+    assert.notEqual(targetRowV.phone, delPhoneV, "target phone freed for re-registration");
+    const targetSessionsV = await admin.query(
+      `SELECT count(*)::int n FROM public.sessions WHERE user_id=$1 AND revoked_at IS NULL`, [delTargetV]);
+    assert.equal(targetSessionsV.rows[0].n, 0, "target sessions revoked by deletion");
+    const auditV = await admin.query(
+      `SELECT count(*)::int n FROM public.admin_activity_logs WHERE system_user_id=$1 AND action='user.delete' AND entity_id=$2`, [adm, delTargetV]);
+    assert.equal(auditV.rows[0].n, 1, "admin audit record written for the deletion");
+
+    // A DIFFERENT session of the same admin (no step-up minted on it) is refused.
+    tokens["admB"] = (await createSession({ userId: adm })).token;
+    const delTarget2V = `v2_delw_${sfx}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES
+      ($1,$2,'client',true,true,now())`, [delTarget2V, phoneFor(22)]);
+    const refusedV = await adminUsersRoute.DELETE(
+      jsonReq(`http://localhost/api/admin/users/${delTarget2V}`, "admB", "DELETE",
+        { reason: "تلاش بدون احراز مجدد تازه", confirmation: "حذف حساب" }),
+      { params: Promise.resolve({ id: delTarget2V }) });
+    assert.equal(refusedV.status, 403, "step-up does not leak across sessions");
+    assert.equal((await readJson(refusedV))?.error, "STEP_UP_REQUIRED");
+
+    // An EXPIRED step-up is refused with the same machine-readable signal.
+    await admin.query(`UPDATE public.auth_step_ups SET expires_at = now() - interval '1 minute' WHERE user_id=$1`, [adm]);
+    const delTarget3V = `v2_delx_${sfx}`;
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active,is_verified,phone_verified_at) VALUES
+      ($1,$2,'client',true,true,now())`, [delTarget3V, phoneFor(23)]);
+    const expiredV = await adminUsersRoute.DELETE(
+      jsonReq(`http://localhost/api/admin/users/${delTarget3V}`, "adm", "DELETE",
+        { reason: "تلاش با احراز مجدد منقضی", confirmation: "حذف حساب" }),
+      { params: Promise.resolve({ id: delTarget3V }) });
+    assert.equal(expiredV.status, 403, "expired step-up must be refused");
+    assert.equal((await readJson(expiredV))?.error, "STEP_UP_REQUIRED");
+    for (const leftoverV of [delTarget2V, delTarget3V]) {
+      await admin.query(`DELETE FROM public.sessions WHERE user_id=$1`, [leftoverV]).catch(() => undefined);
+      await admin.query(`DELETE FROM public.client_profiles WHERE user_id=$1`, [leftoverV]).catch(() => undefined);
+      await admin.query(`DELETE FROM public.users WHERE id=$1`, [leftoverV]).catch(() => undefined);
+    }
   } finally {
     await cleanup().catch(() => undefined);
     if (pool) await pool.end().catch(() => undefined);

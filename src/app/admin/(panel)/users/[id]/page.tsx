@@ -60,6 +60,25 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
+  // Step-up assurance belongs to the ACTING admin's own session. Checked
+  // when the delete dialog opens (and on window refocus) so an expired
+  // re-authentication guides the admin to account security BEFORE they
+  // type the reason/confirmation and hit a dead-end refusal.
+  const [stepUpFresh, setStepUpFresh] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    if (!deleteOpen) return;
+    let cancelled = false;
+    const checkStepUp = () => {
+      fetch("/api/auth/stepup/status", { headers: authHeaders(), cache: "no-store" })
+        .then((r) => r.json())
+        .then((d) => { if (!cancelled) setStepUpFresh(d?.data?.fresh === true); })
+        .catch(() => { if (!cancelled) setStepUpFresh(null); });
+    };
+    checkStepUp();
+    window.addEventListener("focus", checkStepUp);
+    return () => { cancelled = true; window.removeEventListener("focus", checkStepUp); };
+  }, [deleteOpen]);
 
   useEffect(() => {
     fetch(`/api/admin/users/${id}`)
@@ -102,9 +121,10 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
         showToast(
           "error",
           data.error === "STEP_UP_REQUIRED"
-            ? "برای حذف حساب، ابتدا از تنظیمات امنیت حساب احراز مجدد کنید"
+            ? "احراز مجدد منقضی شده است؛ از تنظیمات امنیت حسابِ خودتان دوباره احراز کنید و به همین صفحه برگردید"
             : data.message || "خطا در حذف حساب",
         );
+        if (data.error === "STEP_UP_REQUIRED") setStepUpFresh(false);
       }
     } catch {
       showToast("error", "خطا در ارتباط با سرور؛ وضعیت حساب را بررسی کنید");
@@ -132,7 +152,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
         showToast(
           "error",
           data.error === "STEP_UP_REQUIRED"
-            ? "برای تغییر نقش، ابتدا از تنظیمات امنیت حساب احراز مجدد کنید"
+            ? "احراز مجدد منقضی شده است؛ از تنظیمات امنیت حسابِ خودتان دوباره احراز کنید"
             : data.message || "خطا در تغییر نقش"
         );
       }
@@ -309,6 +329,24 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
               این اقدام هویت «{user.firstName} {user.lastName}» را ناشناس‌سازی و شماره او را آزاد می‌کند.
               سوابق مالی و قراردادی حفظ می‌شوند و بازگشت‌پذیر نیست.
             </p>
+            {stepUpFresh === false && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200" role="alert">
+                <p>احراز مجدد شما منقضی شده یا انجام نشده است. حذف حساب فقط با احراز مجدد تازهِ <strong>حساب خودتان</strong> ممکن است.</p>
+                <Link
+                  href={`/profile/security?returnTo=${encodeURIComponent(`/admin/users/${id}`)}`}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 px-3 py-1.5 font-bold text-amber-100 transition-colors hover:bg-amber-500/30"
+                >
+                  <Shield size={13} aria-hidden="true" />
+                  رفتن به تنظیمات امنیت حساب
+                </Link>
+              </div>
+            )}
+            {stepUpFresh === true && (
+              <p className="flex items-center gap-1.5 text-[11px] text-emerald-300">
+                <Shield size={12} aria-hidden="true" />
+                احراز مجدد شما معتبر است و حذف با همین نشست انجام می‌شود.
+              </p>
+            )}
             <div>
               <label htmlFor="delete-reason" className="block text-xs text-zinc-400 mb-2">دلیل حذف (الزامی — در لاگ ممیزی ثبت می‌شود)</label>
               <textarea
@@ -342,7 +380,7 @@ export default function AdminUserDetailPage({ params }: { params: Promise<{ id: 
                 variant="danger"
                 className="text-xs font-bold"
                 loading={deleting}
-                disabled={deleteReason.trim().length < 10 || deleteConfirmText.trim() !== "حذف حساب"}
+                disabled={stepUpFresh === false || deleteReason.trim().length < 10 || deleteConfirmText.trim() !== "حذف حساب"}
                 onClick={deleteUser}
               >
                 حذف حساب

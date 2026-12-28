@@ -256,7 +256,10 @@ export async function stepUpAsStaff(admin: APIRequestContext): Promise<void> {
     // endpoint consumes each authenticator time step once, so concurrent specs
     // can legitimately race. Retry with a fresh code period; never reuse a code
     // or weaken the endpoint's replay protection.
-    if (attempt + 1 < maxAttempts && response.status()===400 && body.error==="INVALID_TOTP") {
+    // TOTP_REUSED is the same race with a precise label: a cryptographically
+    // valid code whose one-use window a parallel spec already consumed.
+    // Either way the remedy is identical — wait for the next window.
+    if (attempt + 1 < maxAttempts && response.status()===400 && (body.error==="INVALID_TOTP" || body.error==="TOTP_REUSED")) {
       await setTimeout(Math.max(0,(timeStep+1)*30_000+100-Date.now()));
       continue;
     }

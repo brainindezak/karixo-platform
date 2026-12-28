@@ -12,6 +12,7 @@ import {
   Fingerprint,
   Plus,
 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -58,8 +59,25 @@ function shortAgent(agent: string | null): string {
 }
 
 export default function SecurityPage() {
+  const router = useRouter();
   const session = useCurrentUser();
   const user = session.user;
+
+  // Sensitive-action pages (e.g. Super-Admin user deletion) send the acting
+  // admin here with ?returnTo=<internal path>. After a successful step-up
+  // we hand them straight back so the assurance is consumed inside its
+  // freshness window. Only same-origin absolute paths are honored.
+  const [returnTo] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const raw = new URLSearchParams(window.location.search).get("returnTo");
+    return raw && raw.length <= 500 && raw.startsWith("/") && !raw.startsWith("//") &&
+      !raw.includes("\\") && !raw.startsWith("/profile/security")
+      ? raw
+      : null;
+  });
+  const goReturnTo = useCallback(() => {
+    if (returnTo) router.replace(returnTo);
+  }, [returnTo, router]);
 
   // Recovery codes
   const [activeCodes, setActiveCodes] = useState<number | null>(null);
@@ -274,6 +292,7 @@ export default function SecurityPage() {
         setStepUpFresh(true);
         setStepUpMethod("webauthn");
         showToast("success", "احراز مجدد انجام شد");
+        goReturnTo();
       } else {
         showToast("error", fin.message || "احراز مجدد ناموفق بود");
       }

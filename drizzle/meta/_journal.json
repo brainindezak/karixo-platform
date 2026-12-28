@@ -935,6 +935,13 @@
       "when": 1799064004000,
       "tag": "0143_chat_removal_resurface",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1799064005000,
+      "tag": "0144_chat_participant_state_promoted",
+      "breakpoints": true
     }
   ]
 }

@@ -38,7 +38,7 @@ import { deriveIdentityState, identityStateBadgeVariant, identityStateLabelFa } 
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
-import { processImage, uploadImage } from "@/core/utils/image";
+import { processImage, uploadImage, uploadImageDetailed } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
 
@@ -127,6 +127,7 @@ export default function SpecialistProfilePage() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarPending, setAvatarPending] = useState(false);
   const [removeAvatarTarget, setRemoveAvatarTarget] = useState(false);
 
   // Form state.
@@ -165,6 +166,7 @@ export default function SpecialistProfilePage() {
         const p = d.data as SpecialistProfile;
         setProfile(p);
         setAvatar(p.avatarUrl);
+        setAvatarPending(false);
         setBio(p.bio ?? "");
         setExperienceYears(p.experienceYears);
         setMinProjectPrice(p.minProjectPrice != null ? String(p.minProjectPrice) : "");
@@ -192,43 +194,39 @@ export default function SpecialistProfilePage() {
     if (!file) return;
     setAvatarUploading(true);
     playClickTick();
+    let pendingKept = false;
     try {
       const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
       setAvatarPreview(processed.url);
-      const url = await uploadImage(processed.blob, "avatars", authHeaders);
-      if (!url) {
-        showToast("error", "خطا در بارگذاری تصویر");
+      // Specialist photos publish only after trust-center review: stage the
+      // upload privately (folder "avatar") and submit it as a pending
+      // profile photo. Setting avatarUrl directly is rejected by design
+      // (PHOTO_REVIEW_REQUIRED) — the previous instant-save flow could
+      // never succeed for specialists.
+      const staged = await uploadImageDetailed(processed.blob, "avatar", authHeaders);
+      if (!staged.url) {
+        showToast("error", staged.message || "خطا در بارگذاری تصویر");
         return;
       }
-      const res = await fetch("/api/specialists/me", {
-        method: "PATCH",
+      const res = await fetch("/api/specialists/me/personnel-photo", {
+        method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ avatarUrl: url }),
+        body: JSON.stringify({ fileUrl: staged.url, photoKind: "profile" }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
       if (res.ok) {
-        setAvatar(url);
+        pendingKept = true;
+        setAvatarPending(true);
         playSuccessChime();
-        showToast("success", "تصویر پروفایل به‌روزرسانی شد");
-        try {
-          const stored = window.localStorage.getItem("karixo_user");
-          if (stored) {
-            const parsed = JSON.parse(stored);
-            parsed.avatarUrl = url;
-            window.localStorage.setItem("karixo_user", JSON.stringify(parsed));
-            broadcastAuthChange();
-          }
-        } catch {
-          /* non-fatal */
-        }
+        showToast("success", "عکس پروفایل ثبت شد و پس از بررسی مرکز اعتماد نمایش داده می‌شود");
       } else {
-        showToast("error", data.message || "خطا در ذخیره تصویر");
+        showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
       }
     } catch {
       showToast("error", "فایل تصویر معتبر نیست");
     } finally {
       setAvatarUploading(false);
-      setAvatarPreview(null);
+      if (!pendingKept) setAvatarPreview(null);
       e.target.value = "";
     }
   };
@@ -290,12 +288,12 @@ export default function SpecialistProfilePage() {
     playClickTick();
     try {
       const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
-      const url = await uploadImage(processed.blob, "portfolio", authHeaders);
+      const { url, message } = await uploadImageDetailed(processed.blob, "portfolio", authHeaders);
       if (url) {
         setPortfolioImage(url);
         showToast("success", "تصویر نمونه‌کار بارگذاری شد");
       } else {
-        showToast("error", "خطا در بارگذاری تصویر");
+        showToast("error", message || "خطا در بارگذاری تصویر");
       }
     } catch {
       showToast("error", "فایل تصویر معتبر نیست");
@@ -454,6 +452,11 @@ export default function SpecialistProfilePage() {
                   user?.firstName?.[0] || "م"
                 )}
               </div>
+              {avatarPending && (
+                <span className="absolute -bottom-5 right-0 whitespace-nowrap text-[10px] text-amber-300">
+                  در انتظار تایید مرکز اعتماد
+                </span>
+              )}
               <label className="absolute bottom-0 left-0 w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg hover:bg-blue-500 transition-colors cursor-pointer border border-zinc-900">
                 {avatarUploading ? (
                   <span className="animate-spin inline-block text-xs">◌</span>
