@@ -117,7 +117,7 @@ function QualificationCenterCard({
 
   return (
     <Link
-      href="/specialist/trust#competency"
+      href="/specialist/trust#identity"
       onClick={playClickTick}
       className="surface-card surface-card-hover card-lift block p-5"
     >

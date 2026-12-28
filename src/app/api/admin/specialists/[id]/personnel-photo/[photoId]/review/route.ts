@@ -87,7 +87,7 @@ export async function POST(
             entityId: result.id,
             titleFa: result.photoKind === "profile" ? "عکس پروفایل نیاز به اصلاح دارد" : "عکس پرسنلی نیاز به اصلاح دارد",
             bodyFa: `دلیل بررسی: ${note} — عکس تازه بفرستید؛ فعالیت شما همچنان آزاد است.`,
-            link: "/specialist/trust#photos",
+            link: result.photoKind === "profile" ? "/specialist/profile" : "/specialist/trust#identity",
           });
         } else if (ownerId && action === "approve") {
           await notifyTrustApproval({
@@ -98,7 +98,7 @@ export async function POST(
             bodyFa: result.photoKind === "profile"
               ? "عکس پروفایل جدید شما تایید و در سایت منتشر شد."
               : "عکس پرسنلی شما تایید شد؛ این عکس خصوصی می‌ماند و در سایت منتشر نمی‌شود.",
-            link: "/specialist/trust#photos",
+            link: result.photoKind === "profile" ? "/specialist/profile" : "/specialist/trust#identity",
           });
         }
       }

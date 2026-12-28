@@ -1062,13 +1062,16 @@ function testVerificationPolicyResolver() {
     "utf8"
   );
   check(
-    "4c. identity page never blanks when the trust payload fails: shell, identity and competency sections stay rendered with an inline score error",
+    "4c. identity page never blanks when the trust payload fails: shell and identity section stay rendered with an inline score error; the deleted competency/photos/resume/performance sections stay absent",
     !trustPage.includes("داده‌ای یافت نشد") &&
       trustPage.includes("loadError") &&
       trustPage.includes('code === "ONBOARDING_REQUIRED"') &&
       trustPage.includes("data?.professionalTrust.score ?? 0") &&
       trustPage.includes('(data?.documents ?? [])') &&
-      trustPage.includes('id="competency"') &&
+      !trustPage.includes('id="competency"') &&
+      !trustPage.includes('id="photos"') &&
+      !trustPage.includes("شواهد تخصصی خدمات") &&
+      !trustPage.includes("رزومه، معرفی و نمونه‌کارها") &&
       trustPage.includes('id="identity"'),
     "identity page resilience"
   );
@@ -1102,13 +1105,17 @@ function testVerificationPolicyResolver() {
     "qualification document submission"
   );
   check(
-    "4c. evidence actionability: history/portfolio route to profile, references route to qualifications (status)",
-    trustPage.includes('evidence.kind === "history"') &&
-      trustPage.includes('evidence.key.startsWith("portfolio:")') &&
-      trustPage.includes('href: "/specialist/profile"') &&
-      trustPage.includes('href: "#competency"') &&
-      trustPage.includes("بررسی وضعیت تاییدیه"),
-    "evidence routing"
+    "4c. the only evidence box left is «مدارک و مجوزها و سوابق کاری مستند» after identity step 2 and before the personnel-photo upload; portfolio/reference evidence cards are gone",
+    trustPage.includes("function DocumentsAndHistoryBox") &&
+      trustPage.includes("مدارک و مجوزها و سوابق کاری مستند") &&
+      trustPage.includes('e.kind === "history"') &&
+      trustPage.includes('href="/specialist/profile#about"') &&
+      trustPage.includes('href="/specialist/profile#documents"') &&
+      trustPage.includes("beforePersonnelPhoto={") &&
+      trustPage.includes("<DocumentsAndHistoryBox historyRequirements={historyRequirements} />") &&
+      !trustPage.includes("افزودن نمونه‌کار در پروفایل") &&
+      !trustPage.includes("بررسی وضعیت تاییدیه"),
+    "documents/history box placement"
   );
   check(
     "4c. optional evidence is never labeled as required (اختیاری / در صورت وجود)",

@@ -425,6 +425,12 @@ export function SpecialistOnboardingVerification({
 
   return (
     <div className="space-y-5">
+      <div className="flex justify-end">
+        <Button type="button" variant="outline" size="sm" loading={refreshing} onClick={() => void refresh()}>
+          تازه‌کردن وضعیت احراز
+        </Button>
+      </div>
+
       {/* ─── Step 1: Shahkar ─────────────────────────────────────────── */}
       <section className="surface-card space-y-3 p-5" aria-labelledby="shahkar-title">
         <h2 id="shahkar-title" className="text-base font-bold text-text">گام ۱ — تطبیق موبایل و کد ملی (شاهکار)</h2>
@@ -434,7 +440,7 @@ export function SpecialistOnboardingVerification({
         {shahkarError && <Alert tone="danger" title="نتیجهٔ گام اول">{shahkarError}</Alert>}
         {identityReadFailed && (
           <Alert tone="danger" title="وضعیت حساب دریافت نشد">
-            اطلاعات حساب و وضعیت احراز از سرور خوانده نشد. اتصال اینترنت را بررسی کنید و با دکمهٔ «تازه‌کردن وضعیت احراز» در پایین صفحه دوباره تلاش کنید.
+            اطلاعات حساب و وضعیت احراز از سرور خوانده نشد. اتصال اینترنت را بررسی کنید و با دکمهٔ «تازه‌کردن وضعیت احراز» بالای همین بخش دوباره تلاش کنید.
           </Alert>
         )}
         {lockedDisplayDegraded && (
@@ -604,7 +610,7 @@ export function SpecialistOnboardingVerification({
         </p>
         {factsReadFailed ? (
           <Alert tone="warning" title="وضعیت خدمات دریافت نشد">
-            اطلاعات تنظیمات خدمت از سرور خوانده نشد؛ با دکمهٔ «تازه‌کردن وضعیت احراز» در پایین صفحه دوباره تلاش کنید. احراز هویت دو گام بالا مستقل از این تنظیم انجام می‌شود.
+            اطلاعات تنظیمات خدمت از سرور خوانده نشد؛ با دکمهٔ «تازه‌کردن وضعیت احراز» بالای همین بخش دوباره تلاش کنید. احراز هویت دو گام بالا مستقل از این تنظیم انجام می‌شود.
           </Alert>
         ) : !serviceConfigured ? (
           <Alert tone="info" title="ابتدا تنظیمات خدمت را ذخیره کنید">
@@ -701,9 +707,6 @@ export function SpecialistOnboardingVerification({
         {photoMessage && <p role="status" aria-live="polite" className="text-sm text-text-secondary">{photoMessage}</p>}
       </section>
 
-      <Button type="button" variant="outline" size="sm" loading={refreshing} onClick={() => void refresh()}>
-        تازه‌کردن وضعیت احراز
-      </Button>
     </div>
   );
 }
