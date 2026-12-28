@@ -405,10 +405,7 @@ export default function SpecialistIdentityPage() {
           <p className="text-sm leading-7 text-zinc-400">
             این صفحه مرحلهٔ بعد از انتخاب خدمت و نحوهٔ ارائه است: هویت شما با استعلام
             شاهکار و اطلاعات هویتی تأیید می‌شود، صلاحیت هر خدمت و مجوز قانونی لازم
-            برای آن مشخص می‌گردد و امتیاز اعتماد حرفه‌ای‌تان ساخته می‌شود. رزومه،
-            معرفی و نمونه‌کارها در{" "}
-            <Link href="/specialist/profile" className="font-bold text-emerald-300 hover:underline">پروفایل متخصص</Link>{" "}
-            تکمیل می‌شوند.
+            برای آن مشخص می‌گردد و امتیاز اعتماد حرفه‌ای‌تان ساخته می‌شود.
           </p>
         </header>
 
