@@ -9,6 +9,9 @@ import {
   Compass,
   FileText,
   CreditCard,
+  CalendarClock,
+  Wallet,
+  ShieldCheck,
   AlertCircle,
   LifeBuoy,
 } from "lucide-react";
@@ -121,6 +124,33 @@ export default function ClientDashboard() {
             <Star size={18} className="mx-auto mb-1.5 text-warning" />
             <div className="text-xs font-bold text-text">نشان‌شده‌ها</div>
             <div className="mt-0.5 text-[11px] text-text-muted">متخصصان منتخب</div>
+          </Link>
+          <Link
+            href="/client/bookings"
+            onClick={playClickTick}
+            className="surface-card surface-card-hover card-lift p-4 text-center"
+          >
+            <CalendarClock size={18} className="mx-auto mb-1.5 text-info" />
+            <div className="text-xs font-bold text-text">رزروهای من</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">رزرو آنلاین و زمان‌بندی‌شده</div>
+          </Link>
+          <Link
+            href="/client/payment-methods"
+            onClick={playClickTick}
+            className="surface-card surface-card-hover card-lift p-4 text-center"
+          >
+            <Wallet size={18} className="mx-auto mb-1.5 text-success" />
+            <div className="text-xs font-bold text-text">کارت‌های بانکی من</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">کارت‌های ذخیره‌شدهٔ پرداخت</div>
+          </Link>
+          <Link
+            href="/client/trust"
+            onClick={playClickTick}
+            className="surface-card surface-card-hover card-lift p-4 text-center"
+          >
+            <ShieldCheck size={18} className="mx-auto mb-1.5 text-warning" />
+            <div className="text-xs font-bold text-text">شاخص اعتماد من</div>
+            <div className="mt-0.5 text-[11px] text-text-muted">شفافیت و اعتبار حساب</div>
           </Link>
           {/* Every user can always find the record of their own tickets:
               the list, the thread and the per-ticket history. */}

@@ -264,9 +264,10 @@ describe("legacy identity documents retire once identity is approved", () => {
       documentsByType: {},
     });
     assert.equal(policy.identityApproved, true);
-    assert.equal(policy.documentSummary.required, 2, "national_card + selfie are the required identity docs");
-    assert.equal(policy.documentSummary.requiredSatisfied, 2);
+    assert.equal(policy.documentSummary.required, 0, "profile document cards are supplementary trust evidence: none is required");
+    assert.equal(policy.documentSummary.requiredSatisfied, 0);
     assert.equal(policy.documentSummary.percent, 100);
+    assert.ok(policy.documentRequirements.every((r) => r.required === false), "every supplementary document card is optional");
     const licenseReq = policy.documentRequirements.find((r) => r.documentType === "license");
     assert.equal(licenseReq?.done, false, "license remains outstanding professional evidence");
   });

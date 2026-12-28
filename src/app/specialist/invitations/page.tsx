@@ -81,7 +81,7 @@ export default function SpecialistInvitationsPage() {
     setBusyId(invitation.id);
     setError(null);
     try {
-      const res = await fetch("/api/specialists/me/invitations/respond", {
+      const res = await fetch("/api/specialists/me/invitations", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ invitationId: invitation.id, action }),

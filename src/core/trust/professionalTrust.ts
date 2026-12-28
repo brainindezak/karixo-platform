@@ -186,7 +186,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       kind: "profilePhoto",
       titleFa: "عکس پروفایل بفرستید",
       bodyFa: "فعالیت شما آزاد است؛ عکس پروفایل پس از بررسی نمایش داده می‌شود و ۵ امتیاز اعتماد دارد.",
-      href: `${TRUST_PAGE}#photos`,
+      href: "/specialist/profile",
       pointsAvailable: PROFESSIONAL_TRUST_MAX.profilePhoto,
     });
   }

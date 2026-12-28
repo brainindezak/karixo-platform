@@ -7,5 +7,5 @@ import { redirect } from "next/navigation";
  * on that section.
  */
 export default function SpecialistQualificationsPage() {
-  redirect("/specialist/trust#competency");
+  redirect("/specialist/trust#identity");
 }

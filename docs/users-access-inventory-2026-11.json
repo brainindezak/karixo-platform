@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 978,
+    "typescriptFiles": 980,
     "drizzleAll": {
       "from": 71,
       "innerJoin": 19,
@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 166
+    "rawSqlCandidates": 167
   },
   "drizzle": [
     {
@@ -4365,7 +4365,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1220,
+      "line": 1233,
       "operation": "insert",
       "category": "test-only",
       "function": "makeApprovedSpecialist",
@@ -4391,7 +4391,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1248,
+      "line": 1261,
       "operation": "insert",
       "category": "test-only",
       "function": "makeClientRequest",
@@ -4415,7 +4415,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1343,
+      "line": 1356,
       "operation": "insert",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -4439,7 +4439,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1432,
+      "line": 1445,
       "operation": "delete",
       "category": "test-only",
       "function": "testEvidenceStateDetermination",
@@ -4602,6 +4602,13 @@
       "file": "scripts/tests/audit-append-only-disposable.test.ts",
       "line": 60,
       "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/avatar-upload-disposable.test.ts",
+      "line": 43,
+      "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
@@ -5433,7 +5440,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 2262,
+      "line": 2304,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
@@ -5706,7 +5713,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "src/tests/verification-qualification.test.ts",
-      "line": 1461,
+      "line": 1474,
       "sqlVerb": "DELETE",
       "category": "test-only"
     }

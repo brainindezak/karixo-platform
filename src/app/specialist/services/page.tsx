@@ -449,7 +449,7 @@ export default function SpecialistServicesPage() {
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <p className="text-xs text-zinc-300 leading-relaxed">
             یک خدمت اصلی را از طبقه‌بندی فعال کاریکسو انتخاب کنید و فقط نحوهٔ ارائهٔ همان خدمت را تنظیم کنید. پس از ذخیره، مستقیم به صفحهٔ «احراز هویت و صلاحیت خدمت» می‌روید؛ سطح احراز صلاحیت و مجوز احتمالی لازم برای آن خدمت در{" "}
-            <Link href="/specialist/trust#competency" className="font-bold text-blue-400 hover:underline">
+            <Link href="/specialist/trust#identity" className="font-bold text-blue-400 hover:underline">
               همان صفحه
             </Link>{" "}
             دنبال کنید. شیوه پرداخت توسط کاریکسو تعیین می‌شود.

@@ -1569,6 +1569,48 @@ try {
   assert.ok(Array.isArray(onboardingQualsPayload.data.services),
     'the identity page competency section receives its service list during onboarding');
 
+  // Profile-photo staging: a completed specialist stages folder=avatar
+  // privately, then binds it as a pending profile-kind personnel photo.
+  const avatarForm = new FormData();
+  avatarForm.append('folder', 'avatar');
+  avatarForm.append('file', new Blob([personnelPhotoBytes], { type: 'image/jpeg' }), 'avatar.jpg');
+  const avatarResponse = await fetch(`${baseUrl}/api/files/upload`, {
+    method: 'POST',
+    headers: { cookie: `karixo_session=${sessionF.token}`, origin: baseUrl },
+    body: avatarForm,
+  });
+  const avatarPayload = await avatarResponse.json().catch(() => null);
+  assert.equal(avatarResponse.status, 200,
+    `completed specialist can stage a private avatar upload: ${JSON.stringify({ status: avatarResponse.status, payload: avatarPayload })}\n${logs}`);
+  assert.equal(avatarPayload.data.private, true);
+  assert.equal(avatarPayload.data.bucket, 'avatars');
+  assert.match(avatarPayload.data.url, /^\/api\/files\/[0-9a-f-]{36}$/i);
+  const avatarPhotoResponse = await request('/api/specialists/me/personnel-photo', sessionF.token, {
+    method: 'POST', body: JSON.stringify({ fileUrl: avatarPayload.data.url, photoKind: 'profile' }),
+  });
+  const avatarPhotoPayload = await avatarPhotoResponse.json().catch(() => null);
+  assert.equal(avatarPhotoResponse.status, 201,
+    `staged avatar binds as a pending profile photo: ${JSON.stringify({ status: avatarPhotoResponse.status, payload: avatarPhotoPayload })}\n${logs}`);
+  assert.equal(avatarPhotoPayload.data.status, 'pending');
+  assert.equal(avatarPhotoPayload.data.fileUrl, avatarPayload.data.url);
+
+  // A non-specialist can never use the avatars bucket staging path, and the
+  // refusal always carries a Persian message the client can surface.
+  const clientAvatarForm = new FormData();
+  clientAvatarForm.append('folder', 'avatar');
+  clientAvatarForm.append('file', new Blob([personnelPhotoBytes], { type: 'image/jpeg' }), 'avatar.jpg');
+  const clientAvatarResponse = await fetch(`${baseUrl}/api/files/upload`, {
+    method: 'POST',
+    headers: { cookie: `karixo_session=${sessionCustomer.token}`, origin: baseUrl },
+    body: clientAvatarForm,
+  });
+  const clientAvatarPayload = await clientAvatarResponse.json().catch(() => null);
+  assert.equal(clientAvatarResponse.status, 403,
+    `client avatar staging is refused: ${JSON.stringify({ status: clientAvatarResponse.status, payload: clientAvatarPayload })}\n${logs}`);
+  assert.equal(clientAvatarPayload.error, 'PHOTO_REVIEW_REQUIRED');
+  assert.ok(typeof clientAvatarPayload.message === 'string' && clientAvatarPayload.message.length > 0,
+    'avatar staging refusal carries a user-facing Persian message');
+
   const trustResponse = await request('/api/specialists/me/trust', sessionF.token);
   const trustPayload = await trustResponse.json();
   assert.equal(trustResponse.status, 200,

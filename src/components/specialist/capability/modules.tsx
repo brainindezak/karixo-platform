@@ -81,9 +81,9 @@ export const CAPABILITY_MODULES: readonly CapabilityModuleMeta[] = [
   {
     key: "qualifications",
     titleFa: "صلاحیت و مجوز خدمت",
-    summaryFa: "وضعیت تاییدیه هر خدمت و مجوز الزامی آن در یک نگاه",
+    summaryFa: "مجوز قانونی الزامی خدمت، مدارک و سوابق کاری مستند در یک نگاه",
     icon: <BadgeCheck size={18} aria-hidden="true" />,
-    href: "/specialist/trust#competency",
+    href: "/specialist/trust#identity",
     order: 20,
     group: "primary",
   },

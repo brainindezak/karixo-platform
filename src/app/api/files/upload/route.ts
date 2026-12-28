@@ -62,7 +62,12 @@ async function readBoundedForm(req: NextRequest): Promise<FormData> {
 }
 
 export async function POST(req: NextRequest) {
-  return withChatCaller(req, async (auth) => {
+  // Always-JSON contract: failures in the caller wrapper (session/DB/ALS)
+  // happen before the route body runs; without this catch they surface to
+  // clients as an HTML 500, which upload callers can only render as a
+  // generic "server unavailable" error.
+  try {
+    return await withChatCaller(req, async (auth) => {
 
   const rateLimitResponse = await enforceRateLimit(
     req,
@@ -311,5 +316,12 @@ export async function POST(req: NextRequest) {
   } finally {
     activeUploads--;
   }
-  });
+    });
+  } catch (error) {
+    console.warn("[upload] pre-processing failed", { code: safeServiceErrorCode(error) });
+    return NextResponse.json(
+      { error: "UPLOAD_FAILED", message: "بارگذاری فایل ناموفق بود؛ کد خطا برای پیگیری ثبت شد" },
+      { status: 500 },
+    );
+  }
 }

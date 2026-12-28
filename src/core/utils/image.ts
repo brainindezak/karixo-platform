@@ -114,16 +114,31 @@ export async function uploadImageDetailed(
       headers: authHeaders(),
       body: form,
     });
-    const data = await res.json().catch(() => null) as { success?: boolean; message?: string; data?: { url?: string } } | null;
+    const data = await res.json().catch(() => null) as { success?: boolean; error?: string; message?: string; data?: { url?: string } } | null;
     if (res.ok && data?.success && typeof data.data?.url === "string") {
       return { url: data.data.url, message: null };
     }
-    return {
-      url: null,
-      message: typeof data?.message === "string" && data.message.trim()
-        ? data.message
-        : "سرور در دسترس نیست؛ لطفاً چند لحظه دیگر دوباره تلاش کنید",
-    };
+    if (typeof data?.message === "string" && data.message.trim()) {
+      return { url: null, message: data.message };
+    }
+    // No server message (non-JSON edge/platform response): name the actual
+    // failure class from the status instead of a misleading generic error.
+    if (res.status === 401) {
+      return { url: null, message: "نشست شما منقضی شده است؛ لطفاً دوباره وارد شوید" };
+    }
+    if (data?.error === "ORIGIN_FORBIDDEN" || res.status === 403) {
+      return { url: null, message: "درخواست بارگذاری از این صفحه مجاز نیست؛ صفحه را تازه‌سازی و دوباره تلاش کنید" };
+    }
+    if (res.status === 413) {
+      return { url: null, message: "حجم فایل بیش از حد مجاز است (حداکثر ۵ مگابایت)" };
+    }
+    if (res.status === 429) {
+      return { url: null, message: "تعداد درخواست‌های شما بیش از حد مجاز است؛ چند لحظه دیگر دوباره تلاش کنید" };
+    }
+    if (res.status === 503) {
+      return { url: null, message: "سرویس بارگذاری موقتاً در دسترس نیست؛ چند لحظه دیگر دوباره تلاش کنید" };
+    }
+    return { url: null, message: "سرور در دسترس نیست؛ لطفاً چند لحظه دیگر دوباره تلاش کنید" };
   } catch {
     return { url: null, message: "اتصال به سرور برقرار نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید" };
   }

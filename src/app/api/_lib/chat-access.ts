@@ -21,7 +21,7 @@ export function isChatId(value: unknown): value is string {
 export async function requireChatCaller(req: NextRequest) {
   // Browser cross-origin cookie mutations must not depend on SameSite alone.
   if (!/^(GET|HEAD|OPTIONS)$/i.test(req.method) && !allowsBrowserMutation(req)) {
-    return { ok: false as const, res: chatError(403, "ORIGIN_FORBIDDEN") };
+    return { ok: false as const, res: chatError(403, "ORIGIN_FORBIDDEN", "origin درخواست مجاز نیست") };
   }
   const auth = await requireCallerUser(req);
   if (!auth.ok) auth.res.headers.set("Cache-Control", CHAT_PRIVATE["Cache-Control"]);

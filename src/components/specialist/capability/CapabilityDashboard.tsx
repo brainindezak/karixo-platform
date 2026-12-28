@@ -256,7 +256,7 @@ export function CapabilityDashboard() {
         <SectionHeader
           icon={<Route size={16} />}
           title="مسیر فعالیت شما"
-          href="/specialist/trust#competency"
+          href="/specialist/trust#identity"
           hrefLabel="احراز هویت و صلاحیت خدمات"
         />
         {loading ? (
