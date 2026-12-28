@@ -560,7 +560,7 @@ test("marketplace v2: channels, commission lifecycle, lock and payment (disposab
     void signRlsUserIdentity;
 
     const viewedRes = await myInvitationsRoute.POST(
-      jsonReq("http://localhost/api/specialists/me/invitations/respond", "s2", "POST",
+      jsonReq("http://localhost/api/specialists/me/invitations", "s2", "POST",
         { invitationId: inboxJson!.data[0].id, action: "viewed" }));
     assert.equal(viewedRes.status, 200);
 

@@ -26,6 +26,7 @@ import {
   UserCog,
   Lock,
   History,
+  Search,
   ChevronLeft,
   CheckCircle,
   Bell,
@@ -133,6 +134,9 @@ export default function AdminDashboard() {
     { href: "/admin/tickets", label: "مدیریت تیکت‌ها", desc: "پشتیبانی و مکالمات", icon: <MessageSquare size={18} />, color: "text-cyan-400" },
     { href: "/admin/tickets/oversight", label: "نظارت بر تیکت‌ها", desc: "SLA، توزیع و عملکرد پشتیبان‌ها", icon: <BarChart3 size={18} />, color: "text-rose-400" },
     { href: "/admin/catalog", label: "مدیریت کاتالوگ خدمات", desc: "دسته‌بندی، تخصص و ریسک (دیتابیس)", icon: <Layers size={18} />, color: "text-emerald-400" },
+    { href: "/admin/activity-log", label: "ثبت فعالیت کارکنان", desc: "لاگ ممیزی اقدامات و خروجی اکسل/CSV", icon: <History size={18} />, color: "text-zinc-300" },
+    { href: "/admin/seo", label: "فهرست سئو و محتوا", desc: "صفحات مرجع، مقاله‌ها و آدرس کنونیکال", icon: <Search size={18} />, color: "text-sky-400" },
+    { href: "/admin/account/password", label: "تغییر رمز عبور حساب", desc: "تغییر داوطلبانهٔ رمز عبور حساب کارکنان", icon: <Lock size={18} />, color: "text-amber-400" },
     { href: "/admin/settings", label: "تنظیمات سیستم", desc: "قوانین و پارامترها", icon: <Settings size={18} />, color: "text-zinc-400" },
     { href: "/admin/system", label: "سلامت سرور و سرویس‌ها", desc: "وضعیت دیتابیس و پیامک", icon: <Shield size={18} />, color: "text-blue-400" },
   ];

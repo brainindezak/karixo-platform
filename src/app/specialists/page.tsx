@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
+import { Scale } from "lucide-react";
 import SpecialistsPageClient from "@/components/specialists/SpecialistsPageClient";
 import { getPublicCatalogTree } from "@/services/catalog/publicCatalogCache";
 
@@ -44,6 +45,18 @@ export default async function SpecialistsPage() {
                 شهر، امتیاز، تجربه و قیمت. پروفایل‌های نمایش‌داده‌شده باید معیارهای
                 عمومی فعال‌بودن و تأیید هویت را داشته باشند.
               </p>
+              <div className="mt-5">
+                <Link
+                  href="/specialists/compare"
+                  className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-accent/30 bg-accent/10 px-4 py-2.5 text-sm font-bold text-accent transition-colors hover:bg-accent/20"
+                >
+                  <Scale size={16} aria-hidden="true" />
+                  مقایسهٔ هوشمند متخصصان
+                  <span className="text-xs font-normal text-text-secondary">
+                    انتخاب تا ۳ متخصص و مقایسهٔ امتیاز، تجربه و قیمت
+                  </span>
+                </Link>
+              </div>
             </div>
           </div>
         </div>
