@@ -11,7 +11,7 @@ import {
   Camera, Image as ImageIcon, FileText, User, Sparkles, ArrowLeft,
 } from "lucide-react";
 import { formatJalaliDate } from "@/core/utils/jalali";
-import { uploadImage } from "@/core/utils/image";
+import { uploadImageDetailed } from "@/core/utils/image";
 import { SpecialistOnboardingVerification } from "../verification/SpecialistOnboardingVerification";
 import { DOCUMENT_LABEL_FA } from "@/db/service-requirements";
 
@@ -104,8 +104,8 @@ export default function SpecialistTrustCenter() {
   const uploadProfilePhoto = async (file: File) => {
     setBusy("profile-photo"); setMessage(null);
     try {
-      const url = await uploadImage(file, "avatar", authHeaders);
-      if (!url) { setMessage("بارگذاری عکس پروفایل انجام نشد؛ دوباره تلاش کنید."); return; }
+      const { url, message: uploadMessage } = await uploadImageDetailed(file, "avatar", authHeaders);
+      if (!url) { setMessage(uploadMessage || "بارگذاری عکس پروفایل انجام نشد؛ دوباره تلاش کنید."); return; }
       const res = await fetch("/api/specialists/me/personnel-photo", {
         method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ fileUrl: url, photoKind: "profile" }),
@@ -122,8 +122,9 @@ export default function SpecialistTrustCenter() {
     try {
       let imageUrl: string | null = null;
       if (pfFile) {
-        imageUrl = await uploadImage(pfFile, "portfolio", authHeaders);
-        if (!imageUrl) { setMessage("بارگذاری تصویر نمونه‌کار انجام نشد."); return; }
+        const uploaded = await uploadImageDetailed(pfFile, "portfolio", authHeaders);
+        imageUrl = uploaded.url;
+        if (!imageUrl) { setMessage(uploaded.message || "بارگذاری تصویر نمونه‌کار انجام نشد."); return; }
       }
       const res = await fetch("/api/specialists/me/portfolio", {
         method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
@@ -140,8 +141,8 @@ export default function SpecialistTrustCenter() {
   const uploadDocument = async (documentType: string, file: File) => {
     setBusy(`doc:${documentType}`); setMessage(null);
     try {
-      const url = await uploadImage(file, "verification", authHeaders);
-      if (!url) { setMessage("بارگذاری مدرک انجام نشد؛ دوباره تلاش کنید."); return; }
+      const { url, message: uploadMessage } = await uploadImageDetailed(file, "verification", authHeaders);
+      if (!url) { setMessage(uploadMessage || "بارگذاری مدرک انجام نشد؛ دوباره تلاش کنید."); return; }
       const res = await fetch("/api/specialists/me/documents", {
         method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ documentType, fileUrl: url }),

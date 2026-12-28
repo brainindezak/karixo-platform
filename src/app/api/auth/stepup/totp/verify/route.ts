@@ -62,15 +62,23 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const ok = await runWithRlsUserIdentity(rlsIdentity, () => identityTransaction(pool, async (c) => {
-      if (!(await claimTotpStepUp(c,user.id,token))) return false;
-      return recordBoundStepUp(bound.actor,"totp",bound.intent,c);
+    const claim = await runWithRlsUserIdentity(rlsIdentity, () => identityTransaction(pool, async (c) => {
+      const stepUpClaim = await claimTotpStepUp(c,user.id,token);
+      if (stepUpClaim !== "ok") return stepUpClaim;
+      return (await recordBoundStepUp(bound.actor,"totp",bound.intent,c)) ? "ok" : "invalid";
     }));
-    if (!ok) {
-      return NextResponse.json(
-        { error: "INVALID_TOTP", message: "کد امنیتی نامعتبر است" },
-        { status: 400 }
-      );
+    if (claim !== "ok") {
+      // A cryptographically valid code from an already-consumed window is a
+      // replay (one-use counter), not a wrong code — say so plainly.
+      return claim === "reused"
+        ? NextResponse.json(
+            { error: "TOTP_REUSED", message: "این کد قبلاً استفاده شده است؛ کد تازه‌ای را از برنامه احراز هویت وارد کنید" },
+            { status: 400 }
+          )
+        : NextResponse.json(
+            { error: "INVALID_TOTP", message: "کد امنیتی نامعتبر است" },
+            { status: 400 }
+          );
     }
 
     await logActivity({

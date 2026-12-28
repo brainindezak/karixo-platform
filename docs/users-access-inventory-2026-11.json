@@ -22,7 +22,7 @@
       "update": 17,
       "delete": 0
     },
-    "rawSqlCandidates": 161
+    "rawSqlCandidates": 166
   },
   "drizzle": [
     {
@@ -4845,70 +4845,56 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 94,
+      "line": 95,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 117,
+      "line": 118,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 681,
+      "line": 690,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 994,
+      "line": 1003,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1084,
+      "line": 1093,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1108,
+      "line": 1117,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1116,
+      "line": 1125,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1120,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1127,
-      "sqlVerb": "FROM",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1132,
+      "line": 1129,
       "sqlVerb": "INSERT",
       "category": "test-only"
     },
@@ -4916,42 +4902,91 @@
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
       "line": 1136,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1152,
-      "sqlVerb": "DELETE",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1222,
-      "sqlVerb": "INSERT",
-      "category": "test-only"
-    },
-    {
-      "kind": "raw-sql-candidate",
-      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1239,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1252,
+      "line": 1141,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1145,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1161,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/marketplace-v2-disposable.test.ts",
-      "line": 1262,
+      "line": 1231,
       "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1248,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1261,
+      "sqlVerb": "DELETE",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1271,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1445,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1456,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1469,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1481,
+      "sqlVerb": "INSERT",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/marketplace-v2-disposable.test.ts",
+      "line": 1492,
+      "sqlVerb": "DELETE",
       "category": "test-only"
     },
     {

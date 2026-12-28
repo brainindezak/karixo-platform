@@ -36,7 +36,10 @@ export async function requireRecentStepUp(
         {
           error: "STEP_UP_REQUIRED",
           message: "این عملیات حساس است؛ ابتدا با کلید عبور یا کد امنیتی احراز مجدد کنید.",
-          data: { required: true },
+          // The assurance must be minted for THIS caller (the acting
+          // admin's own session) in account security settings; the UI
+          // routes there with a validated return path.
+          data: { required: true, redirectPath: "/profile/security" },
         },
         { status: 403 }
       ),
@@ -50,7 +53,7 @@ export function stepUpRequiredResponse(method?: string): NextResponse {
     {
       error: "STEP_UP_REQUIRED",
       message: "این عملیات حساس است؛ ابتدا با کلید عبور یا کد امنیتی احراز مجدد کنید.",
-      data: { required: true, method: method ?? null },
+      data: { required: true, method: method ?? null, redirectPath: "/profile/security" },
     },
     { status: 403 }
   );

@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
       try {
         const [profile] = await db.select({ id: specialistProfiles.id }).from(specialistProfiles)
           .where(eq(specialistProfiles.userId, auth.callerUser.user.id)).limit(1);
-        if (!profile) return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
+        if (!profile) return NextResponse.json({ error: "ONBOARDING_REQUIRED", message: "ابتدا خدمت و تنظیمات ارائهٔ خدمت خود را در بخش خدمات تکمیل کنید", nextAction: "/specialist/services" }, { status: 403 });
         const facts = await readSpecialistOnboardingFacts(db, profile.id);
         // Mission 9: activation = service + delivery configuration alone.
         // Identity verification is OPTIONAL trust evidence and never gates
@@ -102,10 +102,10 @@ export async function POST(req: NextRequest) {
         // photo insert policy (0126) which no longer requires identity.
         const serviceReady = facts.hasClaimedService && facts.hasServiceConfiguration;
         if (!serviceReady && folder !== "verification" && folder !== "personnel-photo") {
-          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
+          return NextResponse.json({ error: "ONBOARDING_REQUIRED", message: "ابتدا خدمت و تنظیمات ارائهٔ خدمت خود را در بخش خدمات تکمیل کنید", nextAction: "/specialist/services" }, { status: 403 });
         }
         if (folder === "personnel-photo" && !serviceReady) {
-          return NextResponse.json({ error: "ONBOARDING_REQUIRED", nextAction: "/specialist/services" }, { status: 403 });
+          return NextResponse.json({ error: "ONBOARDING_REQUIRED", message: "ابتدا خدمت و تنظیمات ارائهٔ خدمت خود را در بخش خدمات تکمیل کنید", nextAction: "/specialist/services" }, { status: 403 });
         }
         if (folder === "personnel-photo") {
           // This folder stages PERSONAL photos only — scope the duplicate
@@ -114,12 +114,12 @@ export async function POST(req: NextRequest) {
             .from(specialistPersonnelPhotos).where(and(eq(specialistPersonnelPhotos.specialistId, profile.id), eq(specialistPersonnelPhotos.photoKind, "personal")))
             .orderBy(desc(specialistPersonnelPhotos.submittedAt), desc(specialistPersonnelPhotos.createdAt), desc(specialistPersonnelPhotos.id))
             .limit(1);
-          if (latest?.status === "pending") return NextResponse.json({ error: "PHOTO_REVIEW_PENDING" }, { status: 409 });
-          if (latest?.status === "approved") return NextResponse.json({ error: "PHOTO_ALREADY_APPROVED" }, { status: 409 });
+          if (latest?.status === "pending") return NextResponse.json({ error: "PHOTO_REVIEW_PENDING", message: "عکس قبلی هنوز در انتظار بررسی است" }, { status: 409 });
+          if (latest?.status === "approved") return NextResponse.json({ error: "PHOTO_ALREADY_APPROVED", message: "عکس پرسنلی این حساب قبلاً تایید شده است" }, { status: 409 });
         }
       } catch {
         console.warn("Specialist upload onboarding check unavailable");
-        return NextResponse.json({ error: "ONBOARDING_STATUS_UNAVAILABLE" }, { status: 503 });
+        return NextResponse.json({ error: "ONBOARDING_STATUS_UNAVAILABLE", message: "وضعیت حساب شما موقتاً قابل بررسی نیست؛ لحظاتی دیگر دوباره تلاش کنید" }, { status: 503 });
       }
     }
 
@@ -147,7 +147,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (PRIVATE_FOLDERS.has(folder) && auth.callerUser.user.role !== "specialist") {
-      return NextResponse.json({ error: "FORBIDDEN" }, { status: 403 });
+      return NextResponse.json({ error: "FORBIDDEN", message: "دسترسی به این بخش برای حساب شما مجاز نیست" }, { status: 403 });
     }
 
     if (file.size > MAX_UPLOAD_BYTES) {

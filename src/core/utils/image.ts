@@ -77,16 +77,33 @@ export function processImage(
   });
 }
 
-/** Uploads a processed file through the global upload endpoint. */
-export async function uploadImage(
+export interface UploadImageResult {
+  url: string | null;
+  /** Persian, user-facing reason when url is null (server message when the API answered, friendly fallback otherwise). */
+  message: string | null;
+}
+
+/**
+ * Uploads a processed file through the global upload endpoint, keeping the
+ * server's Persian explanation for failures. Non-JSON responses come from
+ * the platform edge (proxy/gateway error pages), never from this API —
+ * they are mapped to a friendly Persian message and never shown raw.
+ */
+export async function uploadImageDetailed(
   blob: Blob,
   folder: string,
   authHeaders: () => Record<string, string>
-): Promise<string | null> {
+): Promise<UploadImageResult> {
   const ext = blob.type === "image/webp" ? "webp" : blob.type === "image/png" ? "png" : blob.type === "image/gif" ? "gif" : "jpg";
   const file = new File([blob], `image.${ext}`, { type: blob.type });
-  if (validateUploadFile(file)) return null;
-  if (canUploadDirect(blob, folder)) return uploadDirect(blob, folder, authHeaders);
+  const validationError = validateUploadFile(file);
+  if (validationError) return { url: null, message: validationError };
+  if (canUploadDirect(blob, folder)) {
+    const direct = await uploadDirect(blob, folder, authHeaders);
+    return direct
+      ? { url: direct, message: null }
+      : { url: null, message: "بارگذاری مستقیم تصویر انجام نشد؛ دوباره تلاش کنید" };
+  }
   const form = new FormData();
   form.append("file", file);
   form.append("folder", folder);
@@ -97,10 +114,26 @@ export async function uploadImage(
       headers: authHeaders(),
       body: form,
     });
-    const data = await res.json();
-    if (res.ok && data.success) return data.data.url as string;
-    return null;
+    const data = await res.json().catch(() => null) as { success?: boolean; message?: string; data?: { url?: string } } | null;
+    if (res.ok && data?.success && typeof data.data?.url === "string") {
+      return { url: data.data.url, message: null };
+    }
+    return {
+      url: null,
+      message: typeof data?.message === "string" && data.message.trim()
+        ? data.message
+        : "سرور در دسترس نیست؛ لطفاً چند لحظه دیگر دوباره تلاش کنید",
+    };
   } catch {
-    return null;
+    return { url: null, message: "اتصال به سرور برقرار نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید" };
   }
+}
+
+/** Uploads a processed file through the global upload endpoint. */
+export async function uploadImage(
+  blob: Blob,
+  folder: string,
+  authHeaders: () => Record<string, string>
+): Promise<string | null> {
+  return (await uploadImageDetailed(blob, folder, authHeaders)).url;
 }
