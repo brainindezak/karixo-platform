@@ -858,22 +858,22 @@ function testVerificationPolicyResolver() {
   // LOW / MEDIUM / HIGH / CRITICAL — the requirement set is per service.
   const low = resolveVerificationPolicy([svcInput("home-cleaning")], approvedIdentity);
   check(
-    "4c. LOW adds no evidence and requires identity documents only",
+    "4c. LOW adds no evidence; every profile document card is supplementary (optional)",
     low.effectiveRisk === "LOW" &&
       low.effectiveRiskLabelFa === "کم" &&
-      low.documentRequirements.filter((r) => r.required).map((r) => r.documentType).join(",") ===
-        "national_card,selfie" &&
+      low.documentRequirements.filter((r) => r.required).length === 0 &&
       low.documentRequirements.find((r) => r.documentType === "license")?.required === false &&
+      low.documentRequirements.find((r) => r.documentType === "national_card")?.required === false &&
       low.evidenceRequirements.length === 0,
     low
   );
 
   const noServices = resolveVerificationPolicy([], approvedIdentity);
   check(
-    "4c. no claimed services still requires the global identity documents",
+    "4c. no claimed services still lists the global supplementary documents, all optional",
     noServices.effectiveRisk === null &&
       noServices.requirements.length === 4 &&
-      noServices.documentRequirements.filter((r) => r.required).length === 2,
+      noServices.documentRequirements.filter((r) => r.required).length === 0,
     noServices
   );
 
@@ -896,11 +896,11 @@ function testVerificationPolicyResolver() {
 
   const critical = resolveVerificationPolicy([svcInput("family-lawyer")], approvedIdentity);
   check(
-    "4c. CRITICAL keeps the license requirement and supersedes lower tiers",
+    "4c. CRITICAL keeps the service-level license flag and supersedes lower tiers; its profile document card stays supplementary",
     critical.effectiveRisk === "CRITICAL" &&
       critical.hasCritical === true &&
       critical.requiresLicense === true &&
-      critical.documentRequirements.find((r) => r.documentType === "license")?.required === true,
+      critical.documentRequirements.find((r) => r.documentType === "license")?.required === false,
     critical
   );
 
@@ -1014,11 +1014,15 @@ function testVerificationPolicyResolver() {
     criticalWithLicense.requirements.filter((r) => r.documentType === "license")
   );
 
-  // Conditional license: only a licensed service makes the license card required.
+  // Supplementary cards: the profile license card is optional for every tier;
+  // the service-level requiresLicense flag (enforced by the qualification
+  // engine on the identity page) is unaffected.
   check(
-    "4c. license is required only when a claimed service policy requires it",
+    "4c. profile document cards are optional for every tier while the service-level license flag remains",
     low.documentRequirements.find((r) => r.documentType === "license")?.required === false &&
-      critical.documentRequirements.find((r) => r.documentType === "license")?.required === true
+      critical.documentRequirements.find((r) => r.documentType === "license")?.required === false &&
+      low.requiresLicense === false &&
+      critical.requiresLicense === true
   );
 
   // Backend authority (source-level): the existing GET profile carries the
@@ -1092,7 +1096,9 @@ function testVerificationPolicyResolver() {
       qualificationsPage.includes("IDENTITY_REQUIRED_DOCUMENT_TYPES") &&
       qualificationsPage.includes("policyIdentityApproved") &&
       qualificationsPage.includes("<DocumentSubmissionCard") &&
-      qualificationsPage.includes("onSubmitted={refreshVerificationData}"),
+      qualificationsPage.includes("onSubmitted={refreshVerificationData}") &&
+      qualificationsPage.includes("مدارک و مجوزهای تکمیلی (اختیاری)") &&
+      qualificationsPage.includes("امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد"),
     "qualification document submission"
   );
   check(

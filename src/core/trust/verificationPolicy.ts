@@ -101,9 +101,13 @@ export interface VerificationPolicy {
   /** Full union of the selected services' requirements (authoritative). */
   requirements: VerificationPolicyRequirement[];
   /**
-   * The upload cards the verification form renders. Deduplicated by document
-   * type for display only: one approved licence satisfies every service that
-   * needs one, but the union above still keeps the per-service evidence keys.
+   * The supplementary upload cards the profile renders. Deduplicated by
+   * document type for display only: one approved licence satisfies every
+   * service that needs one, but the union above still keeps the per-service
+   * evidence keys. These cards are OPTIONAL trust evidence — never an
+   * activation prerequisite; approved documents earn professional-trust
+   * points. Mandatory regulated-service licensing is enforced separately by
+   * the qualification engine on the identity page, not by these cards.
    */
   documentRequirements: VerificationPolicyDocumentRequirement[];
   /** Non-document, per-service evidence (history / reference / portfolio). */
@@ -225,8 +229,13 @@ export function resolveVerificationPolicy(
       docByType.set(requirement.documentType, { ...existing, required: true });
     }
   }
+  // Supplementary by product decision: every profile document card is
+  // optional trust evidence (points when approved), regardless of the
+  // underlying registry flag. The authoritative union above keeps the
+  // registry `required` values for evidence derivation; only the rendered
+  // upload cards are flattened to optional.
   const documentRequirements = DOCUMENT_TYPES.filter((type) => docByType.has(type)).map(
-    (type) => docByType.get(type)!
+    (type) => ({ ...docByType.get(type)!, required: false })
   );
 
   const evidenceRequirements = requirements.filter((r) => r.documentType === null);

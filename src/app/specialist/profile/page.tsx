@@ -784,18 +784,18 @@ export default function SpecialistProfilePage() {
           )}
         </div>
 
-        {/* مدارک و مجوزها — merged from the former trust-center documents
-            section; the required set (incl. mandatory service licenses) is
+        {/* مدارک و مجوزهای تکمیلی (اختیاری) — merged from the former
+            trust-center documents section; supplementary trust evidence
             derived server-side per claimed service. */}
         <div id="documents" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24 space-y-4">
           <div>
             <h3 className="font-bold text-sm text-zinc-200 flex items-center gap-2">
-              <ShieldCheck size={16} className="text-emerald-400" /> مدارک و مجوزها
+              <ShieldCheck size={16} className="text-emerald-400" /> مدارک و مجوزهای تکمیلی (اختیاری)
             </h3>
             <p className="text-[11px] leading-relaxed text-zinc-500 mt-1.5">
               {verificationPolicy?.identityApproved
-                ? "احراز هویت شما کامل شده است و بارگذاری کارت ملی یا عکس سلفی برای آن لازم نیست؛ مدارک زیر فقط شواهد تخصصی و مجوزهای وابسته به خدمات انتخاب‌شده‌اند. مدارک دارای برچسب «الزامی» برای فعال‌شدن صلاحیت آن خدمت لازم‌اند."
-                : "مدارک لازم بر اساس خدمات انتخاب‌شده از سمت سرور تعیین می‌شوند؛ موارد دارای برچسب «الزامی» (مانند مجوز قانونی خدمات تنظیم‌شده) برای تکمیل صلاحیت خدمت لازم‌اند و بقیه اختیاری و امتیازسازند."}
+                ? "این مدارک تکمیلی و اختیاری‌اند؛ احراز هویت شما کامل است و بارگذاری آن‌ها برای فعال‌سازی خدمت لازم نیست. تأیید هر مدرک، امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد و به مشتریان در انتخاب متخصص کمک می‌کند."
+                : "این مدارک تکمیلی و اختیاری‌اند و برای فعال‌سازی حساب یا دریافت صلاحیت خدمت لازم نیستند؛ بر اساس خدمات انتخاب‌شده از سمت سرور پیشنهاد می‌شوند. تأیید هر مدرک، امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد و به مشتریان در انتخاب متخصص کمک می‌کند."}
             </p>
           </div>
           {!verificationPolicy ? (
@@ -825,7 +825,7 @@ export default function SpecialistProfilePage() {
                 </div>
               ) : policyIdentityApproved ? null : (
                 <p className="text-xs text-zinc-500 leading-relaxed">
-                  برای خدمات فعلی شما مدرک بارگذاری لازم نیست؛ اگر خدمت دیگری انتخاب شود، فهرست مدارک از سمت سرور دوباره محاسبه می‌شود.
+                  مدرک تکمیلی‌ای برای نمایش وجود ندارد؛ با انتخاب خدمت تازه، فهرست مدارک تکمیلی پیشنهادی از سمت سرور دوباره محاسبه می‌شود.
                 </p>
               );
             })()
