@@ -41,6 +41,24 @@ import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { processImage, uploadImage, uploadImageDetailed } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 import { DocumentSubmissionCard, type VerificationDoc } from "../verification/document-submission";
+import type { VerificationPolicyDocumentRequirement } from "@/core/trust/verificationPolicy";
+
+// Experience evidence: an approved document of this type earns the
+// documented-experience trust share (see professionalTrust
+// hasExperienceDocument). Declared years/history in the section below
+// remain the self-declared share — the two never substitute for each other.
+const EXPERIENCE_DOCUMENT_REQUIREMENT: VerificationPolicyDocumentRequirement = {
+  key: "experience-document",
+  kind: "professional_doc",
+  documentType: "experience",
+  labelFa: "مدرک سابقه کاری",
+  descriptionFa: "گواهی سابقه کار، حکم کارگزینی یا نامهٔ اشتغال و سابقه از کارفرما؛ پس از تأیید، برچسب «سابقه کاری مستند» می‌گیرید.",
+  required: false,
+  done: false,
+  evidenceHintFa: null,
+  serviceSlug: null,
+  serviceName: null,
+};
 import type { VerificationPolicy } from "@/core/trust/verificationPolicy";
 import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 
@@ -254,8 +272,8 @@ export default function SpecialistProfilePage() {
       } else {
         showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
       }
-    } catch {
-      showToast("error", "فایل تصویر معتبر نیست");
+    } catch (error) {
+      showToast("error", error instanceof Error && error.message ? error.message : "فایل تصویر معتبر نیست");
     } finally {
       setAvatarUploading(false);
       if (!pendingKept) setAvatarPreview(null);
@@ -327,8 +345,8 @@ export default function SpecialistProfilePage() {
       } else {
         showToast("error", message || "خطا در بارگذاری تصویر");
       }
-    } catch {
-      showToast("error", "فایل تصویر معتبر نیست");
+    } catch (error) {
+      showToast("error", error instanceof Error && error.message ? error.message : "فایل تصویر معتبر نیست");
     } finally {
       setPortfolioUploading(false);
     }
@@ -677,6 +695,96 @@ export default function SpecialistProfilePage() {
           ) : (
             <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">{profile.bio || "توضیحاتی ثبت نشده است."}</p>
           )}
+        </div>
+
+        {/* Work history + experience evidence. Declared years/history are
+            saved through the profile PATCH (handleSave payload); the
+            experience document goes through the shared verification
+            document path and earns the documented trust share on approval. */}
+        <div id="experience" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24 space-y-4">
+          <div>
+            <h3 className="font-bold text-sm text-zinc-200 flex items-center gap-2">
+              <Briefcase size={16} className="text-emerald-400" /> سابقهٔ کاری و مستندات آن
+            </h3>
+            <p className="text-[11px] leading-relaxed text-zinc-500 mt-1.5">
+              سال‌های تجربه و سوابق کاری خود را ثبت کنید؛ این اطلاعات اعلام‌شدهٔ شماست و در امتیاز اعتماد محاسبه می‌شود. با بارگذاری مدرک سابقهٔ کاری و تأیید آن، برچسب «سابقه کاری مستند» می‌گیرید و امتیاز کامل سابقه را می‌گیرید.
+            </p>
+          </div>
+
+          {editing ? (
+            <div className="space-y-4">
+              <div className="grid max-w-[220px] gap-2">
+                <label htmlFor="experience-years" className="text-xs font-bold text-zinc-300">سال‌های تجربهٔ کاری</label>
+                <input
+                  id="experience-years"
+                  aria-label="سال‌های تجربهٔ کاری"
+                  type="number"
+                  min={0}
+                  max={60}
+                  step={1}
+                  value={experienceYears ?? 0}
+                  onChange={(e) => setExperienceYears(Number(e.target.value) || 0)}
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-sm text-white outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-zinc-300">سوابق کاری ثبت‌شده</div>
+                {workHistory.length === 0 ? (
+                  <p className="text-xs text-zinc-500">هنوز سابقهٔ کاری‌ای اضافه نشده است.</p>
+                ) : (
+                  <ul className="space-y-2">
+                    {workHistory.map((h, i) => (
+                      <li key={`${h.title}-${i}`} className="flex items-start justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-zinc-100">{h.title}</span>
+                            {h.period && <span className="text-[11px] text-zinc-500">{h.period}</span>}
+                          </div>
+                          {h.description && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{h.description}</p>}
+                        </div>
+                        <button type="button" onClick={() => removeHistory(i)} aria-label={`حذف سابقهٔ ${h.title}`} className="shrink-0 rounded-lg border border-zinc-800 p-1.5 text-zinc-400 transition-colors hover:border-red-500/50 hover:text-red-300">
+                          <Trash2 size={14} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="grid gap-2 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4 sm:grid-cols-2">
+                <input value={historyTitle} onChange={(e) => setHistoryTitle(e.target.value)} placeholder="عنوان شغل یا سابقه (الزامی)" aria-label="عنوان سابقه کاری" className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500" />
+                <input value={historyPeriod} onChange={(e) => setHistoryPeriod(e.target.value)} placeholder="بازهٔ زمانی (مثلاً ۱۴۰۰ تا ۱۴۰۲)" aria-label="بازه زمانی سابقه کاری" className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500" />
+                <input value={historyDescription} onChange={(e) => setHistoryDescription(e.target.value)} placeholder="شرح کوتاه فعالیت و دستاوردها" aria-label="شرح سابقه کاری" className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500 sm:col-span-2" />
+                <div className="sm:col-span-2">
+                  <Button type="button" size="sm" variant="outline" onClick={addHistory}>
+                    <Plus size={14} /> افزودن سابقهٔ کاری
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm text-zinc-300">{(experienceYears ?? 0).toLocaleString("fa-IR")} سال تجربهٔ کاری</p>
+              {workHistory.length > 0 ? (
+                <ul className="space-y-2">
+                  {workHistory.map((h, i) => (
+                    <li key={`${h.title}-${i}`} className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-zinc-100">{h.title}</span>
+                        {h.period && <span className="text-[11px] text-zinc-500">{h.period}</span>}
+                      </div>
+                      {h.description && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{h.description}</p>}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-zinc-500">سابقهٔ کاری ثبت نشده است؛ برای ثبت، «ویرایش پروفایل» را بزنید.</p>
+              )}
+            </div>
+          )}
+
+          <DocumentSubmissionCard requirement={EXPERIENCE_DOCUMENT_REQUIREMENT} documents={profile.documents} onSubmitted={refreshVerificationData} />
         </div>
 
         {/* Specialty selection — the ONLY write path is the structured selector */}

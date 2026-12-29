@@ -18,6 +18,7 @@ import { logActivity } from "../../_lib/activity";
 import { requireCapability } from "../../_lib/capability";
 import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
 import { recomputeProfessionalTrustForOwner } from "@/core/trust/professionalTrust";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 // ─── KARIXO SPECIALIST PROFILE API ─────────────────────────────────────────
 // GET  /api/specialists/me  → full professional profile (own data only)
@@ -78,8 +79,17 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
+  // Only a malformed body is a client validation error. Everything else
+  // thrown inside the update below is a server fault and must not be
+  // reported as «اطلاعات پروفایل معتبر نیست».
+  let rawBody: unknown;
   try {
-    const rawBody: unknown = await req.json();
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" }, { status: 400 });
+  }
+
+  try {
     if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
       return NextResponse.json({ error: "VALIDATION_ERROR", message: "بدنه درخواست معتبر نیست" }, { status: 400 });
     }
@@ -232,6 +242,11 @@ export async function PATCH(req: NextRequest) {
     }
 
     patch.updatedAt = new Date();
+    // Re-evaluation follows only real experience changes — the client
+    // resends the current value on every save, and enqueueing on each one
+    // needlessly runs the qualification evaluator after every bio edit.
+    const experienceChanged = patch.experienceYears !== undefined
+      && patch.experienceYears !== (ctx.profile.experienceYears ?? 0);
 
     const profileSaved = await withRlsUserTransaction(db, { kind: "user", subject: auth.callerUser.user.id }, async (tx) => {
       const [locked] = await tx.select({ id: specialistProfiles.id }).from(specialistProfiles)
@@ -242,7 +257,7 @@ export async function PATCH(req: NextRequest) {
         .where(and(eq(specialistProfiles.id, locked.id), eq(specialistProfiles.userId, auth.callerUser.user.id)));
       // Experience is qualification evidence: enqueue in the SAME tx so the
       // re-evaluation event is never lost.
-      if (patch.experienceYears !== undefined) {
+      if (experienceChanged) {
         await enqueueQualificationReEvaluation(
           tx as unknown as Parameters<typeof enqueueQualificationReEvaluation>[0],
           { specialistId: locked.id, reason: "profile_evidence_changed" }
@@ -264,9 +279,16 @@ export async function PATCH(req: NextRequest) {
 //     `specialist_private_profiles.profile_completion_score` gates the booking ladder,
     // but nothing in application code ever wrote it — it only ever held the
     // seeded value, while both booking gates passed a hard-coded 70.
-    await refreshProfileCompletionScore(db, ctx.profile.id, { kind: "user", subject: auth.callerUser.user.id });
+    try {
+      await refreshProfileCompletionScore(db, ctx.profile.id, { kind: "user", subject: auth.callerUser.user.id });
+    } catch (error) {
+      // Derived score only — the profile update already committed. A failed
+      // refresh must never turn a successful save into an error toast; the
+      // score is recomputed on the next profile/document write.
+      console.warn("[profile-patch] completion refresh failed (non-fatal)", { code: safeServiceErrorCode(error) });
+    }
 
-    if (patch.experienceYears !== undefined) {
+    if (experienceChanged) {
       try {
         await drainQualificationReEvaluations(db, { specialistId: ctx.profile.id, limit: 10 });
       } catch { /* pending rows remain for the next drain */ }
@@ -280,22 +302,32 @@ export async function PATCH(req: NextRequest) {
       metadata: { fields: Object.keys(patch), avatarChanged },
     });
 
-    // Fresh context + serialized profile for the response.
-    const fresh = await getSpecialistContext({
-      caller: auth.callerUser.caller,
-      user: avatarChanged ? { ...auth.callerUser.user, avatarUrl: avatarValue ?? null } : auth.callerUser.user,
-    });
-    const data = fresh ? await fetchSpecialistProfile(fresh) : null;
+    // Fresh context + serialized profile for the response. The save has
+    // already committed, so a failure while assembling the response body
+    // must not flip it to an error — the client refetches the profile.
+    let data: Awaited<ReturnType<typeof fetchSpecialistProfile>> | null = null;
+    try {
+      const fresh = await getSpecialistContext({
+        caller: auth.callerUser.caller,
+        user: avatarChanged ? { ...auth.callerUser.user, avatarUrl: avatarValue ?? null } : auth.callerUser.user,
+      });
+      data = fresh ? await fetchSpecialistProfile(fresh) : null;
+    } catch (error) {
+      console.warn("[profile-patch] response fetch failed (save committed)", { code: safeServiceErrorCode(error) });
+    }
 
     return NextResponse.json({
       success: true,
       message: "پروفایل با موفقیت به‌روزرسانی شد",
       data,
     });
-  } catch {
+  } catch (error) {
+    // Unexpected DB/RLS/storage faults are server errors, not bad input:
+    // log the safe code for diagnosis and answer honestly.
+    console.warn("[profile-patch] update failed", { code: safeServiceErrorCode(error) });
     return NextResponse.json(
-      { error: "VALIDATION_ERROR", message: "اطلاعات پروفایل معتبر نیست" },
-      { status: 400 }
+      { error: "PROFILE_UPDATE_FAILED", message: "ذخیره پروفایل ناموفق بود؛ لحظاتی دیگر دوباره تلاش کنید و اگر مشکل ادامه داشت با پشتیبانی در تماس باشید" },
+      { status: 500 }
     );
   }
 }

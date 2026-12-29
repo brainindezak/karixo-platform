@@ -146,8 +146,8 @@ export default function ProfilePage() {
       } else {
         showToast("error", data.message || "خطا در ذخیره تصویر");
       }
-    } catch {
-      showToast("error", "فایل تصویر معتبر نیست");
+    } catch (error) {
+      showToast("error", error instanceof Error && error.message ? error.message : "فایل تصویر معتبر نیست");
     } finally {
       setAvatarUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
