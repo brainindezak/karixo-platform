@@ -1062,17 +1062,17 @@ function testVerificationPolicyResolver() {
     "utf8"
   );
   check(
-    "4c. identity page never blanks when the trust payload fails: shell and identity section stay rendered with an inline score error; the deleted competency/photos/resume/performance sections stay absent",
+    "4c. identity page carries no trust-score box (and no score-error state): shell and identity section render independent of the trust payload; the deleted competency/photos/resume/performance sections stay absent; the page ends with the «آغاز ارائهٔ خدمت» CTA to the dashboard",
     !trustPage.includes("داده‌ای یافت نشد") &&
-      trustPage.includes("loadError") &&
-      trustPage.includes('code === "ONBOARDING_REQUIRED"') &&
-      trustPage.includes("data?.professionalTrust.score ?? 0") &&
-      trustPage.includes('(data?.documents ?? [])') &&
+      !trustPage.includes("امتیاز اعتماد دریافت نشد") &&
+      !trustPage.includes("professionalTrust.score") &&
       !trustPage.includes('id="competency"') &&
       !trustPage.includes('id="photos"') &&
       !trustPage.includes("شواهد تخصصی خدمات") &&
       !trustPage.includes("رزومه، معرفی و نمونه‌کارها") &&
-      trustPage.includes('id="identity"'),
+      trustPage.includes('id="identity"') &&
+      trustPage.includes("آغاز ارائهٔ خدمت") &&
+      trustPage.includes('href="/specialist/dashboard"'),
     "identity page resilience"
   );
   check(
@@ -1093,15 +1093,18 @@ function testVerificationPolicyResolver() {
     "live identity and photo flow"
   );
   check(
-    "4c. per-service document requirements stay server-resolved and uploadable after activation; legacy identity cards retire once identity is approved",
-    qualificationsPage.includes('fetch("/api/specialists/me"') &&
-      qualificationsPage.includes("visibleDocumentRequirements.map") &&
-      qualificationsPage.includes("IDENTITY_REQUIRED_DOCUMENT_TYPES") &&
-      qualificationsPage.includes("policyIdentityApproved") &&
-      qualificationsPage.includes("<DocumentSubmissionCard") &&
-      qualificationsPage.includes("onSubmitted={refreshVerificationData}") &&
-      qualificationsPage.includes("مدارک و مجوزهای تکمیلی (اختیاری)") &&
-      qualificationsPage.includes("امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد"),
+    "4c. per-service document requirements stay server-resolved and uploadable inline on the identity page after activation; legacy identity cards retire once identity is approved; the profile page no longer hosts the documents/experience sections",
+    trustPage.includes('fetch("/api/specialists/me"') &&
+      trustPage.includes("visibleDocumentRequirements.map") &&
+      trustPage.includes("IDENTITY_REQUIRED_DOCUMENT_TYPES") &&
+      trustPage.includes("policy?.documentRequirements") &&
+      trustPage.includes("<DocumentSubmissionCard") &&
+      trustPage.includes("onSubmitted={onRefresh}") &&
+      trustPage.includes("مدارک و مجوزهای تکمیلی (اختیاری)") &&
+      trustPage.includes("امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد") &&
+      !qualificationsPage.includes('id="documents"') &&
+      !qualificationsPage.includes('id="experience"') &&
+      !qualificationsPage.includes("refreshVerificationData"),
     "qualification document submission"
   );
   check(
@@ -1109,10 +1112,14 @@ function testVerificationPolicyResolver() {
     trustPage.includes("function DocumentsAndHistoryBox") &&
       trustPage.includes("مدارک و مجوزها و سوابق کاری مستند") &&
       trustPage.includes('e.kind === "history"') &&
-      trustPage.includes('href="/specialist/profile#experience"') &&
-      trustPage.includes('href="/specialist/profile#documents"') &&
+      trustPage.includes('id="experience"') &&
+      trustPage.includes('id="documents"') &&
+      trustPage.includes("<ExperienceEditor") &&
+      trustPage.includes("onRefresh={refreshDocuments}") &&
+      !trustPage.includes('href="/specialist/profile#experience"') &&
+      !trustPage.includes('href="/specialist/profile#documents"') &&
       trustPage.includes("beforePersonnelPhoto={") &&
-      trustPage.includes("<DocumentsAndHistoryBox historyRequirements={historyRequirements} />") &&
+      trustPage.includes("historyRequirements={historyRequirements}") &&
       !trustPage.includes("افزودن نمونه‌کار در پروفایل") &&
       !trustPage.includes("بررسی وضعیت تاییدیه"),
     "documents/history box placement"

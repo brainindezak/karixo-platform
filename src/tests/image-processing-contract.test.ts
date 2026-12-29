@@ -69,14 +69,19 @@ test("profile PATCH never blames input for server faults", () => {
   assert.ok(route.includes("save committed"));
 });
 
-test("identity trust box lands on a real profile experience section", () => {
+test("experience documents and history live inline on the identity page (no profile redirect)", () => {
   const trust = readFileSync("src/app/specialist/trust/page.tsx", "utf8");
-  assert.ok(trust.includes('href="/specialist/profile#experience"'));
+  assert.ok(!trust.includes('href="/specialist/profile#experience"'), "no profile redirect for experience");
+  assert.ok(!trust.includes('href="/specialist/profile#documents"'), "no profile redirect for documents");
+  assert.ok(trust.includes('id="experience"'), "identity page needs the experience anchor");
+  assert.ok(trust.includes('id="documents"'), "identity page needs the documents anchor");
+  assert.ok(trust.includes("EXPERIENCE_DOCUMENT_REQUIREMENT"));
+  assert.ok(trust.includes('documentType: "experience"'));
+  assert.ok(trust.includes("سال‌های تجربهٔ کاری"), "years input must be rendered");
+  assert.ok(trust.includes("افزودن سابقهٔ کاری"), "work-history editor must be rendered");
+  assert.ok(trust.includes('method: "PATCH"'), "history saves through the profile PATCH inline");
 
   const profile = readFileSync("src/app/specialist/profile/page.tsx", "utf8");
-  assert.ok(profile.includes('id="experience"'), "profile needs the experience section anchor");
-  assert.ok(profile.includes("EXPERIENCE_DOCUMENT_REQUIREMENT"));
-  assert.ok(profile.includes('documentType: "experience"'));
-  assert.ok(profile.includes("سال‌های تجربهٔ کاری"), "years input must be rendered");
-  assert.ok(profile.includes("افزودن سابقهٔ کاری"), "work-history editor must be rendered");
+  assert.ok(!profile.includes('id="experience"'), "experience section moved off the profile page");
+  assert.ok(!profile.includes('id="documents"'), "documents section moved off the profile page");
 });

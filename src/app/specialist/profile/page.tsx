@@ -40,27 +40,6 @@ import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
 import { processImage, uploadImage, uploadImageDetailed } from "@/core/utils/image";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
-import { DocumentSubmissionCard, type VerificationDoc } from "../verification/document-submission";
-import type { VerificationPolicyDocumentRequirement } from "@/core/trust/verificationPolicy";
-
-// Experience evidence: an approved document of this type earns the
-// documented-experience trust share (see professionalTrust
-// hasExperienceDocument). Declared years/history in the section below
-// remain the self-declared share — the two never substitute for each other.
-const EXPERIENCE_DOCUMENT_REQUIREMENT: VerificationPolicyDocumentRequirement = {
-  key: "experience-document",
-  kind: "professional_doc",
-  documentType: "experience",
-  labelFa: "مدرک سابقه کاری",
-  descriptionFa: "گواهی سابقه کار، حکم کارگزینی یا نامهٔ اشتغال و سابقه از کارفرما؛ پس از تأیید، برچسب «سابقه کاری مستند» می‌گیرید.",
-  required: false,
-  done: false,
-  evidenceHintFa: null,
-  serviceSlug: null,
-  serviceName: null,
-};
-import type { VerificationPolicy } from "@/core/trust/verificationPolicy";
-import { IDENTITY_REQUIRED_DOCUMENT_TYPES } from "@/core/trust/identityStatus";
 
 interface SpecialistProfile {
   id: string;
@@ -162,9 +141,6 @@ export default function SpecialistProfilePage() {
   const [maxTravelDistance, setMaxTravelDistance] = useState(0);
   const [address, setAddress] = useState("");
   const [workHistory, setWorkHistory] = useState<Array<{ title: string; period: string; description: string }>>([]);
-  const [historyTitle, setHistoryTitle] = useState("");
-  const [historyPeriod, setHistoryPeriod] = useState("");
-  const [historyDescription, setHistoryDescription] = useState("");
 
   // Portfolio state.
   const [portfolioTitle, setPortfolioTitle] = useState("");
@@ -175,9 +151,6 @@ export default function SpecialistProfilePage() {
   const [portfolioUploading, setPortfolioUploading] = useState(false);
   const [portfolioSaving, setPortfolioSaving] = useState(false);
   const [portfolioDeleteTarget, setPortfolioDeleteTarget] = useState<string | null>(null);
-  // Merged single profile page: qualification documents (incl. mandatory
-  // service licenses) are managed here via the server-derived policy.
-  const [verificationPolicy, setVerificationPolicy] = useState<VerificationPolicy | null>(null);
   const [trustSummary, setTrustSummary] = useState<{ score: number; tags: { key: string; labelFa: string }[] } | null>(null);
 
   // The pending profile photo lives server-side (personnel-photo review
@@ -230,7 +203,6 @@ export default function SpecialistProfilePage() {
         setMaxTravelDistance(p.maxTravelDistance ?? 0);
         setAddress(p.address ?? "");
         setWorkHistory(p.workHistory);
-        setVerificationPolicy((d.data?.verificationPolicy as VerificationPolicy | undefined) ?? null);
         void loadPersonnelPhotoState();
       })
       .catch(() => undefined)
@@ -256,17 +228,6 @@ export default function SpecialistProfilePage() {
       })
       .catch(() => undefined);
     return () => { active = false; };
-  }, []);
-
-  const refreshVerificationData = useCallback(async (): Promise<VerificationDoc[]> => {
-    const res = await fetch("/api/specialists/me", { headers: authHeaders(), cache: "no-store" });
-    const body = await res.json().catch(() => null);
-    if (!res.ok || !body?.success || !Array.isArray(body.data?.documents)) {
-      throw new Error("document-state-unavailable");
-    }
-    setVerificationPolicy(body.data.verificationPolicy as VerificationPolicy);
-    setProfile((prev) => (prev ? { ...prev, documents: body.data.documents } : prev));
-    return body.data.documents as VerificationDoc[];
   }, []);
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -351,27 +312,6 @@ export default function SpecialistProfilePage() {
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
     }
-  };
-
-  const addHistory = () => {
-    const title = historyTitle.trim();
-    if (!title) {
-      showToast("error", "عنوان سابقه الزامی است");
-      return;
-    }
-    playClickTick();
-    setWorkHistory([
-      ...workHistory,
-      { title, period: historyPeriod.trim(), description: historyDescription.trim() },
-    ]);
-    setHistoryTitle("");
-    setHistoryPeriod("");
-    setHistoryDescription("");
-  };
-
-  const removeHistory = (index: number) => {
-    playClickTick();
-    setWorkHistory(workHistory.filter((_, i) => i !== index));
   };
 
   const handlePortfolioImage = async (file: File) => {
@@ -773,96 +713,6 @@ export default function SpecialistProfilePage() {
           )}
         </div>
 
-        {/* Work history + experience evidence. Declared years/history are
-            saved through the profile PATCH (handleSave payload); the
-            experience document goes through the shared verification
-            document path and earns the documented trust share on approval. */}
-        <div id="experience" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24 space-y-4">
-          <div>
-            <h3 className="font-bold text-sm text-zinc-200 flex items-center gap-2">
-              <Briefcase size={16} className="text-emerald-400" /> سابقهٔ کاری و مستندات آن
-            </h3>
-            <p className="text-[11px] leading-relaxed text-zinc-500 mt-1.5">
-              سال‌های تجربه و سوابق کاری خود را ثبت کنید؛ این اطلاعات اعلام‌شدهٔ شماست و در امتیاز اعتماد محاسبه می‌شود. با بارگذاری مدرک سابقهٔ کاری و تأیید آن، برچسب «سابقه کاری مستند» می‌گیرید و امتیاز کامل سابقه را می‌گیرید.
-            </p>
-          </div>
-
-          {editing ? (
-            <div className="space-y-4">
-              <div className="grid max-w-[220px] gap-2">
-                <label htmlFor="experience-years" className="text-xs font-bold text-zinc-300">سال‌های تجربهٔ کاری</label>
-                <input
-                  id="experience-years"
-                  aria-label="سال‌های تجربهٔ کاری"
-                  type="number"
-                  min={0}
-                  max={60}
-                  step={1}
-                  value={experienceYears ?? 0}
-                  onChange={(e) => setExperienceYears(Number(e.target.value) || 0)}
-                  className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-sm text-white outline-none focus:border-blue-500"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-xs font-bold text-zinc-300">سوابق کاری ثبت‌شده</div>
-                {workHistory.length === 0 ? (
-                  <p className="text-xs text-zinc-500">هنوز سابقهٔ کاری‌ای اضافه نشده است.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {workHistory.map((h, i) => (
-                      <li key={`${h.title}-${i}`} className="flex items-start justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-zinc-100">{h.title}</span>
-                            {h.period && <span className="text-[11px] text-zinc-500">{h.period}</span>}
-                          </div>
-                          {h.description && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{h.description}</p>}
-                        </div>
-                        <button type="button" onClick={() => removeHistory(i)} aria-label={`حذف سابقهٔ ${h.title}`} className="shrink-0 rounded-lg border border-zinc-800 p-1.5 text-zinc-400 transition-colors hover:border-red-500/50 hover:text-red-300">
-                          <Trash2 size={14} />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-
-              <div className="grid gap-2 rounded-2xl border border-zinc-800 bg-zinc-950/70 p-4 sm:grid-cols-2">
-                <input value={historyTitle} onChange={(e) => setHistoryTitle(e.target.value)} placeholder="عنوان شغل یا سابقه (الزامی)" aria-label="عنوان سابقه کاری" className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500" />
-                <input value={historyPeriod} onChange={(e) => setHistoryPeriod(e.target.value)} placeholder="بازهٔ زمانی (مثلاً ۱۴۰۰ تا ۱۴۰۲)" aria-label="بازه زمانی سابقه کاری" className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500" />
-                <input value={historyDescription} onChange={(e) => setHistoryDescription(e.target.value)} placeholder="شرح کوتاه فعالیت و دستاوردها" aria-label="شرح سابقه کاری" className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500 sm:col-span-2" />
-                <div className="sm:col-span-2">
-                  <Button type="button" size="sm" variant="outline" onClick={addHistory}>
-                    <Plus size={14} /> افزودن سابقهٔ کاری
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-sm text-zinc-300">{(experienceYears ?? 0).toLocaleString("fa-IR")} سال تجربهٔ کاری</p>
-              {workHistory.length > 0 ? (
-                <ul className="space-y-2">
-                  {workHistory.map((h, i) => (
-                    <li key={`${h.title}-${i}`} className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-bold text-zinc-100">{h.title}</span>
-                        {h.period && <span className="text-[11px] text-zinc-500">{h.period}</span>}
-                      </div>
-                      {h.description && <p className="mt-1 text-xs leading-relaxed text-zinc-400">{h.description}</p>}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-zinc-500">سابقهٔ کاری ثبت نشده است؛ برای ثبت، «ویرایش پروفایل» را بزنید.</p>
-              )}
-            </div>
-          )}
-
-          <DocumentSubmissionCard requirement={EXPERIENCE_DOCUMENT_REQUIREMENT} documents={profile.documents} onSubmitted={refreshVerificationData} />
-        </div>
-
         {/* Specialty selection — the ONLY write path is the structured selector */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex items-center justify-between mb-4">
@@ -968,53 +818,6 @@ export default function SpecialistProfilePage() {
           )}
         </div>
 
-        {/* مدارک و مجوزهای تکمیلی (اختیاری) — merged from the former
-            trust-center documents section; supplementary trust evidence
-            derived server-side per claimed service. */}
-        <div id="documents" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24 space-y-4">
-          <div>
-            <h3 className="font-bold text-sm text-zinc-200 flex items-center gap-2">
-              <ShieldCheck size={16} className="text-emerald-400" /> مدارک و مجوزهای تکمیلی (اختیاری)
-            </h3>
-            <p className="text-[11px] leading-relaxed text-zinc-500 mt-1.5">
-              {verificationPolicy?.identityApproved
-                ? "این مدارک تکمیلی و اختیاری‌اند؛ احراز هویت شما کامل است و بارگذاری آن‌ها برای فعال‌سازی خدمت لازم نیست. تأیید هر مدرک، امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد و به مشتریان در انتخاب متخصص کمک می‌کند."
-                : "این مدارک تکمیلی و اختیاری‌اند و برای فعال‌سازی حساب یا دریافت صلاحیت خدمت لازم نیستند؛ بر اساس خدمات انتخاب‌شده از سمت سرور پیشنهاد می‌شوند. تأیید هر مدرک، امتیاز اعتماد حرفه‌ای شما را افزایش می‌دهد و به مشتریان در انتخاب متخصص کمک می‌کند."}
-            </p>
-          </div>
-          {!verificationPolicy ? (
-            <div className="rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-5 text-center space-y-3">
-              <p className="text-xs text-zinc-400">فهرست مدارک موردنیاز دریافت نشد.</p>
-              <Button size="sm" variant="outline" onClick={() => { void refreshVerificationData().catch(() => showToast("error", "دریافت مدارک انجام نشد؛ دوباره تلاش کنید")); }}>
-                تلاش دوباره
-              </Button>
-            </div>
-          ) : (
-            (() => {
-              const policyIdentityApproved = Boolean(verificationPolicy.identityApproved);
-              const visibleDocumentRequirements = (verificationPolicy.documentRequirements ?? []).filter(
-                (req) => !(policyIdentityApproved &&
-                  (IDENTITY_REQUIRED_DOCUMENT_TYPES as readonly string[]).includes(req.documentType)),
-              );
-              return visibleDocumentRequirements.length > 0 ? (
-                <div className="space-y-3">
-                  {visibleDocumentRequirements.map((requirement) => (
-                    <DocumentSubmissionCard
-                      key={requirement.documentType}
-                      requirement={requirement}
-                      documents={profile.documents}
-                      onSubmitted={refreshVerificationData}
-                    />
-                  ))}
-                </div>
-              ) : policyIdentityApproved ? null : (
-                <p className="text-xs text-zinc-500 leading-relaxed">
-                  مدرک تکمیلی‌ای برای نمایش وجود ندارد؛ با انتخاب خدمت تازه، فهرست مدارک تکمیلی پیشنهادی از سمت سرور دوباره محاسبه می‌شود.
-                </p>
-              );
-            })()
-          )}
-        </div>
       </div>
 
       <ConfirmDialog

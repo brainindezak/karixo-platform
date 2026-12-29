@@ -540,10 +540,10 @@ export default function SpecialistServicesPage() {
                 </p>
               )}
               <Link
-                href="/specialist/dashboard"
+                href="/specialist/trust"
                 className="mt-2 inline-flex items-center gap-1 text-[11px] font-bold text-blue-400 hover:underline"
               >
-                شروع فعالیت و ورود به میز کار
+                ادامه جهت احراز هویت و صلاحیت خدمت
                 <ArrowRight size={12} />
               </Link>
             </div>
@@ -765,14 +765,14 @@ export default function SpecialistServicesPage() {
               </p>
               {formDirty ? (
                 <p className="mt-3 text-[11px] font-bold text-amber-300">
-                  ابتدا تغییرات را ذخیره کنید، سپس فعالیت را شروع کنید.
+                  ابتدا تغییرات را ذخیره کنید، سپس برای احراز هویت و صلاحیت خدمت ادامه دهید.
                 </p>
               ) : (
                 <Link
-                  href="/specialist/dashboard"
+                  href="/specialist/trust"
                   className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-blue-600 px-4 py-3.5 text-xs font-bold text-white transition-colors hover:bg-blue-500"
                 >
-                  شروع فعالیت
+                  ادامه جهت احراز هویت و صلاحیت خدمت
                   <ArrowRight size={14} className="rotate-180" />
                 </Link>
               )}
