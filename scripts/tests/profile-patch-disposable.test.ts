@@ -50,21 +50,32 @@ test("specialist profile PATCH (bio save) succeeds under RLS identity", { skip: 
 
     await db.insert(schema.users).values([
       { id: "s", phone: "00000000021", role: "specialist" },
+      { id: "s2", phone: "00000000023", role: "specialist" },
       { id: "admin", phone: "00000000022", role: "admin" },
     ]);
-    await db.insert(schema.provinces).values({ id: "prov-tehran", name: "تهران", slug: "tehran" });
-    await db.insert(schema.cities).values({ id: "city-tehran", provinceId: "prov-tehran", name: "تهران", slug: "tehran" });
+    await db.insert(schema.provinces).values([
+      { id: "prov-tehran", name: "تهران", slug: "tehran" },
+      { id: "prov-isfahan", name: "اصفهان", slug: "isfahan" },
+    ]);
+    await db.insert(schema.cities).values([
+      { id: "city-tehran", provinceId: "prov-tehran", name: "تهران", slug: "tehran" },
+      { id: "city-isfahan", provinceId: "prov-isfahan", name: "اصفهان", slug: "isfahan" },
+    ]);
     await db.insert(schema.specialistProfiles).values({ id: "sp", userId: "s", provinceId: "prov-tehran", cityId: "city-tehran" });
     await seedCompletedSpecialistOnboardingFixture(db, { specialistId: "sp", userId: "s", reviewerId: "admin" });
+    // A self-registered specialist: profile exists but geo was never picked
+    // (NULL province/city) — the state every real account starts in.
+    await db.insert(schema.specialistProfiles).values({ id: "sp2", userId: "s2" });
+    await seedCompletedSpecialistOnboardingFixture(db, { specialistId: "sp2", userId: "s2", reviewerId: "admin" });
 
     const cookie = `karixo_session=${(await createSession({ userId: "s" })).token}`;
     const [profileRow] = await db.select().from(schema.specialistProfiles).where(eq(schema.specialistProfiles.id, "sp"));
     const { rows: cityRows } = await pool.query(`SELECT id, slug FROM public.cities LIMIT 3`);
     console.log(`PROBE geography cities=${JSON.stringify(cityRows)} profileProvince=${profileRow?.provinceId ?? "-"} profileCity=${profileRow?.cityId ?? "-"} experienceYears=${profileRow?.experienceYears ?? "-"}`);
 
-    const patchRequest = (body: unknown) => new NextRequest("https://fixture.invalid/api/specialists/me", {
+    const patchRequest = (body: unknown, sessionCookie: string = cookie) => new NextRequest("https://fixture.invalid/api/specialists/me", {
       method: "PATCH",
-      headers: { cookie, origin: "https://fixture.invalid", "Content-Type": "application/json" },
+      headers: { cookie: sessionCookie, origin: "https://fixture.invalid", "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
 
@@ -97,6 +108,45 @@ test("specialist profile PATCH (bio save) succeeds under RLS identity", { skip: 
     const [privateRow] = await db.select().from(schema.specialistPrivateProfiles)
       .where(eq(schema.specialistPrivateProfiles.specialistId, "sp"));
     assert.equal(privateRow?.address, clientPayload.address, "private address upsert must persist");
+
+    // Regression: the no-location specialist saving a bio. The form's empty
+    // geo state used to reach the FK columns as "" and roll back the whole
+    // save. The current client sends explicit nulls; a legacy client may
+    // still send "" — both must persist the bio and keep geo NULL.
+    const cookie2 = `karixo_session=${(await createSession({ userId: "s2" })).token}`;
+    const noGeoPayload = (bioText: string, provinceId: unknown, cityId: unknown) => ({
+      bio: bioText,
+      experienceYears: 2,
+      isAvailable: true,
+      workHours: { days: ["saturday"], start: "09:00", end: "17:00" },
+      workHistory: [],
+      provinceId,
+      cityId,
+      maxTravelDistance: 0,
+      address: "",
+    });
+    const noGeoRes = await PATCH(patchRequest(noGeoPayload("بیوگرافی متخصص بدون موقعیت.", null, null), cookie2));
+    const noGeoBody = await noGeoRes.json().catch(() => null);
+    assert.equal(noGeoRes.status, 200, `no-geo bio save (null shape) failed: ${JSON.stringify(noGeoBody)}`);
+    const [sp2AfterNull] = await db.select().from(schema.specialistProfiles).where(eq(schema.specialistProfiles.id, "sp2"));
+    assert.equal(sp2AfterNull?.bio, "بیوگرافی متخصص بدون موقعیت.", "bio must persist for a specialist without geo");
+    assert.equal(sp2AfterNull?.provinceId ?? null, null, "empty province must normalize to NULL, not \"\"");
+    assert.equal(sp2AfterNull?.cityId ?? null, null, "empty city must normalize to NULL, not \"\"");
+
+    const legacyEmptyRes = await PATCH(patchRequest(noGeoPayload("بیوگرافی دوم با مقدار خالی قدیمی.", "", ""), cookie2));
+    const legacyEmptyBody = await legacyEmptyRes.json().catch(() => null);
+    assert.equal(legacyEmptyRes.status, 200, `no-geo bio save (legacy \"\" shape) failed: ${JSON.stringify(legacyEmptyBody)}`);
+    const [sp2AfterLegacy] = await db.select().from(schema.specialistProfiles).where(eq(schema.specialistProfiles.id, "sp2"));
+    assert.equal(sp2AfterLegacy?.bio, "بیوگرافی دوم با مقدار خالی قدیمی.", "bio must persist for the legacy empty-string shape too");
+
+    // A mismatched province/city pair is a clean 400 (never a 500/FK) and
+    // must not partially persist the bio from the same payload.
+    const mismatchRes = await PATCH(patchRequest({ ...noGeoPayload("این بیو نباید ذخیره شود.", "prov-isfahan", "city-tehran") }));
+    const mismatchBody = await mismatchRes.json().catch(() => null);
+    assert.equal(mismatchRes.status, 400, `mismatched geo pair must be rejected: ${JSON.stringify(mismatchBody)}`);
+    assert.equal(mismatchBody?.error, "VALIDATION_ERROR");
+    const [spAfterMismatch] = await db.select().from(schema.specialistProfiles).where(eq(schema.specialistProfiles.id, "sp"));
+    assert.equal(spAfterMismatch?.bio, clientPayload.bio, "rejected geo pair must roll back the whole patch");
 
     // Probe E: in-transaction qualification outbox enqueue (runs whenever
     // experienceYears is present in the patch — i.e. on every UI save).

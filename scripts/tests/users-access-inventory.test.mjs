@@ -71,7 +71,17 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // the session specialist's own profile id (auth.callerUser.user.id),
     // explicit firstName/lastName projections, no wildcard, no phone, no
     // public or pre-auth surface.
-    from: 47, innerJoin: 15, leftJoin: 25, rightJoin: 0, fullJoin: 0,
+    // Specialist profile-photo fix: authorizeStoredFile's avatars-staging
+    // branch adds one innerJoin to users (via specialist_profiles) inside
+    // the authenticated file-access scope to confirm the photo owner is an
+    // active, non-deleted, non-suspended specialist before a permission-
+    // gated reviewer may preview the private staging file — mirroring the
+    // documents/personnel-photo association check directly below it. It
+    // projects no users columns (personnel-photo id only; role/isActive/
+    // deletedAt/suspendedAt appear solely as WHERE state predicates),
+    // exposes no new public surface, and the owner-preview path for the
+    // owner's own file returns before this query runs.
+    from: 47, innerJoin: 16, leftJoin: 25, rightJoin: 0, fullJoin: 0,
     insert: 2, update: 17, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
