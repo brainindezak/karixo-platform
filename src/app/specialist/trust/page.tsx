@@ -435,12 +435,12 @@ export default function SpecialistIdentityPage() {
         method: "POST", headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ documentType, fileUrl: url }),
       });
-      const body = await res.json().catch(() => ({}));
-      setMessage(res.ok
+      const body = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+      setMessage(res.ok && body?.success === true
         ? documentType === "license"
           ? "مجوز قانونی ثبت شد و برای بررسی کارشناس در صف قرار گرفت؛ نتیجه در همین بخش نمایش داده می‌شود."
           : "گواهینامه ثبت شد و در صف بررسی قرار گرفت."
-        : body.message || "ثبت مدرک انجام نشد.");
+        : body?.message || "ثبت مدرک انجام نشد.");
       await loadQuals();
     } catch { setMessage("خطا در ثبت مدرک؛ دوباره تلاش کنید."); }
     finally { setBusy(null); }

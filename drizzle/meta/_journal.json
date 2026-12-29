@@ -942,6 +942,13 @@
       "when": 1799064005000,
       "tag": "0144_chat_participant_state_promoted",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1799064006000,
+      "tag": "0145_specialist_profile_photo_upload_and_review",
+      "breakpoints": true
     }
   ]
 }

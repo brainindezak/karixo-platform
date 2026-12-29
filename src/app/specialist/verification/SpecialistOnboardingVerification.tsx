@@ -16,6 +16,7 @@ import {
   type JalaliDateParts,
 } from "@/core/utils/jalali-calendar";
 import { toEnglishNumber } from "@/core/utils/validation";
+import { friendlyUploadFailure } from "@/core/utils/upload-error";
 import { queryKeys } from "@/core/hooks/queries/keys";
 
 type IdentityState = {
@@ -375,15 +376,11 @@ export function SpecialistOnboardingVerification({
         body: form,
         cache: "no-store",
       });
-      const body = await response.json().catch(() => ({}));
+      const body = await response.json().catch(() => null) as {
+        success?: boolean; message?: string; error?: string; data?: { url?: string };
+      } | null;
       if (!response.ok || !body?.success || typeof body?.data?.url !== "string") {
-        const errorMessage: Record<string, string> = {
-          UPLOAD_SCAN_UNAVAILABLE: "سامانهٔ اسکن امنیتی فایل در دسترس نیست؛ عکس ارسال نشد.",
-          INVALID_FILE: "محتوای تصویر معتبر نیست یا با قالب آن سازگار نیست.",
-          FILE_TOO_LARGE: "حجم عکس از ۵ مگابایت بیشتر است.",
-          PHOTO_REVIEW_PENDING: "عکس قبلی هنوز در صف بررسی است.",
-        };
-        setPhotoMessage(errorMessage[body?.error] || "بارگذاری امن عکس انجام نشد.");
+        setPhotoMessage(friendlyUploadFailure(response.status, body?.message, body?.error));
         return;
       }
       const fileUrl = body.data.url as string;

@@ -12,7 +12,8 @@ import { AppPage } from "@/components/layout/AppPage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { broadcastAuthChange, useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
-import { processImage, uploadImageDetailed } from "@/core/utils/image";
+import { processImage, uploadImageDetailed, type ProcessedImage } from "@/core/utils/image";
+import { friendlyUploadFailure } from "@/core/utils/upload-error";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface ProfileForm {
@@ -116,7 +117,13 @@ export default function ProfilePage() {
     setAvatarUploading(true);
     playClickTick();
     try {
-      const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
+      let processed: ProcessedImage;
+      try {
+        processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
+      } catch (cause) {
+        showToast("error", cause instanceof Error && cause.message ? cause.message : "فایل تصویر معتبر نیست");
+        return;
+      }
       if (role === "specialist") {
         // Specialist photos publish only after trust-center review: stage
         // the upload privately (folder "avatar") and submit it as a pending
@@ -132,12 +139,12 @@ export default function ProfilePage() {
           headers: { "Content-Type": "application/json", ...authHeaders() },
           body: JSON.stringify({ fileUrl: staged.url, photoKind: "profile" }),
         });
-        const data = await res.json().catch(() => null);
-        if (res.ok) {
+        const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+        if (res.ok && data?.success) {
           setAvatarPreview(processed.url);
           showToast("success", "عکس پروفایل ثبت شد و پس از بررسی مرکز اعتماد نمایش داده می‌شود");
         } else {
-          showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
+          showToast("error", friendlyUploadFailure(res.status, data?.message));
         }
         return;
       }
@@ -151,17 +158,17 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ avatarUrl: url }),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+      if (res.ok && data?.success === true) {
         setAvatar(url);
         syncLocalUser({ avatarUrl: url });
         playSuccessChime();
         showToast("success", "تصویر پروفایل با موفقیت ذخیره شد");
       } else {
-        showToast("error", data.message || "خطا در ذخیره تصویر");
+        showToast("error", data?.message || "ذخیره تصویر انجام نشد؛ لطفاً دوباره تلاش کنید");
       }
-    } catch (error) {
-      showToast("error", error instanceof Error && error.message ? error.message : "فایل تصویر معتبر نیست");
+    } catch {
+      showToast("error", "ارتباط با سرور برقرار نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید");
     } finally {
       setAvatarUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -176,13 +183,14 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ avatarUrl: null }),
       });
-      if (res.ok) {
+      const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+      if (res.ok && data?.success === true) {
         setAvatar(null);
         setAvatarPreview(null);
         syncLocalUser({ avatarUrl: null });
         showToast("success", "تصویر پروفایل حذف شد");
       } else {
-        showToast("error", "خطا در حذف تصویر");
+        showToast("error", data?.message || "حذف تصویر انجام نشد؛ دوباره تلاش کنید");
       }
     } catch {
       showToast("error", "خطا در ارتباط با سرور");
@@ -209,18 +217,20 @@ export default function ProfilePage() {
           } : {}),
         }),
       });
-      const data = await res.json();
-      if (res.ok) {
+      const data = await res.json().catch(() => null) as {
+        success?: boolean; message?: string; data?: { firstName?: string; lastName?: string; email?: string };
+      } | null;
+      if (res.ok && data?.success === true) {
         syncLocalUser({
-          firstName: data.data.firstName,
-          lastName: data.data.lastName,
-          email: data.data.email,
+          firstName: data.data?.firstName,
+          lastName: data.data?.lastName,
+          email: data.data?.email,
         });
         setDraft(null);
         playSuccessChime();
         showToast("success", "پروفایل با موفقیت به‌روزرسانی شد");
       } else {
-        showToast("error", data.message || "خطا در ذخیره پروفایل");
+        showToast("error", data?.message || "ذخیره پروفایل انجام نشد؛ دوباره تلاش کنید");
       }
     } catch {
       showToast("error", "خطا در ارتباط با سرور");

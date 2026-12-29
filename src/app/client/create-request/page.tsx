@@ -21,7 +21,8 @@ interface CatalogSpecialty { id: string; slug: string; name: string; }
 interface CatalogSubcategory { id: string; slug: string; name: string; specialties: CatalogSpecialty[]; }
 interface CatalogCategory { id: string; slug: string; name: string; icon: string | null; subcategories: CatalogSubcategory[]; }
 import { canUploadDirect, uploadDirect } from "@/core/utils/direct-upload";
-import { processImage, uploadImageDetailed } from "@/core/utils/image";
+import { processImage, uploadImageDetailed, type ProcessedImage } from "@/core/utils/image";
+import { friendlyUploadFailure } from "@/core/utils/upload-error";
 import { validateUploadFile } from "@/services/storage/file-limits";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
@@ -44,14 +45,21 @@ function CreateRequestForm() {
     setUploading(true);
     try {
       let url: string | null = null;
-      let uploadError: string | null = null;
+      let failureMessage: string | null = null;
       if (file.type.startsWith("image/")) {
-        const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
-        const staged = await uploadImageDetailed(processed.blob, "requests", authHeaders);
-        url = staged.url;
-        uploadError = staged.message;
+        let processed: ProcessedImage;
+        try {
+          processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
+        } catch (cause) {
+          showToast("error", cause instanceof Error && cause.message ? cause.message : "فایل تصویر معتبر نیست");
+          return;
+        }
+        const uploaded = await uploadImageDetailed(processed.blob, "requests", authHeaders);
+        url = uploaded.url;
+        failureMessage = uploaded.message;
       } else if (canUploadDirect(file, "requests")) {
         url = await uploadDirect(file, "requests", authHeaders);
+        if (!url) failureMessage = "بارگذاری مستقیم فایل انجام نشد؛ دوباره تلاش کنید";
       } else {
         const formData = new FormData();
         formData.append("file", file);
@@ -61,17 +69,24 @@ function CreateRequestForm() {
           headers: authHeaders(),
           body: formData,
         });
-        const data = await res.json();
-        if (res.ok && data.success) url = data.data.url;
+        // Gateway HTML pages (405/502/503) are not the JSON API envelope.
+        const data = await res.json().catch(() => null) as {
+          success?: boolean; message?: string; error?: string; data?: { url?: string };
+        } | null;
+        if (res.ok && data?.success && typeof data.data?.url === "string") {
+          url = data.data.url;
+        } else {
+          failureMessage = friendlyUploadFailure(res.status, data?.message, data?.error);
+        }
       }
       if (url) {
         setAttachments((prev) => (prev.includes(url) ? prev : [...prev, url]));
         showToast("success", "فایل با موفقیت پیوست شد");
       } else {
-        showToast("error", uploadError || "خطا در بارگذاری فایل");
+        showToast("error", failureMessage || "بارگذاری فایل انجام نشد؛ دوباره تلاش کنید");
       }
-    } catch (error) {
-      showToast("error", error instanceof Error && error.message ? error.message : "فایل نامعتبر است");
+    } catch {
+      showToast("error", "اتصال به سرور برقرار نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید");
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";

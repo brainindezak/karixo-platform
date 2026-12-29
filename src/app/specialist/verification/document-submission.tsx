@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { processImage } from "@/core/utils/image";
+import { friendlyUploadFailure } from "@/core/utils/upload-error";
 import { validateUploadFile } from "@/services/storage/file-limits";
 import { formatJalaliDate } from "@/core/utils/jalali";
 import type { VerificationPolicyDocumentRequirement } from "@/core/trust/verificationPolicy";
@@ -49,12 +50,11 @@ async function uploadOne(file: File): Promise<string> {
     body: form,
     cache: "no-store",
   });
-  const payload = await response.json().catch(() => ({}));
+  const payload = await response.json().catch(() => null) as {
+    success?: boolean; message?: string; error?: string; data?: { url?: string };
+  } | null;
   if (!response.ok || !payload?.success || typeof payload?.data?.url !== "string") {
-    if (payload?.error === "UPLOAD_SCAN_UNAVAILABLE") throw new Error("سامانهٔ اسکن امنیتی فایل در دسترس نیست؛ مدرک ارسال نشد.");
-    if (payload?.error === "INVALID_FILE") throw new Error("محتوای فایل معتبر نیست یا با پسوند آن سازگار نیست.");
-    if (payload?.error === "FILE_TOO_LARGE") throw new Error("حجم فایل از ۵ مگابایت بیشتر است.");
-    throw new Error(genericUploadError);
+    throw new Error(friendlyUploadFailure(response.status, payload?.message, payload?.error));
   }
   return payload.data.url;
 }
