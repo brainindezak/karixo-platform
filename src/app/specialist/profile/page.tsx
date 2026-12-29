@@ -145,6 +145,7 @@ export default function SpecialistProfilePage() {
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarPending, setAvatarPending] = useState(false);
+  const [avatarRejectionReason, setAvatarRejectionReason] = useState<string | null>(null);
   const [removeAvatarTarget, setRemoveAvatarTarget] = useState(false);
 
   // Form state.
@@ -179,6 +180,35 @@ export default function SpecialistProfilePage() {
   const [verificationPolicy, setVerificationPolicy] = useState<VerificationPolicy | null>(null);
   const [trustSummary, setTrustSummary] = useState<{ score: number; tags: { key: string; labelFa: string }[] } | null>(null);
 
+  // The pending profile photo lives server-side (personnel-photo review
+  // queue), NOT in users.avatarUrl — the profile payload alone cannot show
+  // it. Reconcile from the photo endpoint on every profile load so a photo
+  // submitted in an earlier session still renders (with its pending badge
+  // or the rejection reason) instead of silently disappearing on reload.
+  const loadPersonnelPhotoState = useCallback(async (): Promise<string | null> => {
+    try {
+      const res = await fetch("/api/specialists/me/personnel-photo", { headers: authHeaders(), cache: "no-store" });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !body?.success) return null;
+      const photo = body.data?.profile ?? null;
+      if (photo?.status === "pending") {
+        setAvatarPending(true);
+        setAvatarRejectionReason(null);
+        if (typeof photo.fileUrl === "string" && photo.fileUrl) setAvatarPreview(photo.fileUrl);
+      } else {
+        setAvatarPending(false);
+        setAvatarRejectionReason(photo?.status === "rejected" ? (photo.rejectionReason ?? null) : null);
+        // Approved photos are already promoted to users.avatarUrl (shown
+        // from `avatar`); a rejected/absent photo must not shadow it.
+        setAvatarPreview(null);
+      }
+      return typeof photo?.status === "string" ? photo.status : null;
+    } catch {
+      /* keep the current avatar state; the next profile load retries */
+      return null;
+    }
+  }, []);
+
   const loadProfile = useCallback(() => {
     fetch("/api/specialists/me", { headers: authHeaders() })
       .then((r) => r.json())
@@ -187,7 +217,6 @@ export default function SpecialistProfilePage() {
         const p = d.data as SpecialistProfile;
         setProfile(p);
         setAvatar(p.avatarUrl);
-        setAvatarPending(false);
         setBio(p.bio ?? "");
         setExperienceYears(p.experienceYears);
         setMinProjectPrice(p.minProjectPrice != null ? String(p.minProjectPrice) : "");
@@ -202,10 +231,11 @@ export default function SpecialistProfilePage() {
         setAddress(p.address ?? "");
         setWorkHistory(p.workHistory);
         setVerificationPolicy((d.data?.verificationPolicy as VerificationPolicy | undefined) ?? null);
+        void loadPersonnelPhotoState();
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
-  }, []);
+  }, [loadPersonnelPhotoState]);
 
   useEffect(() => {
     loadProfile();
@@ -243,6 +273,7 @@ export default function SpecialistProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setAvatarUploading(true);
+    setAvatarRejectionReason(null);
     playClickTick();
     let pendingKept = false;
     try {
@@ -269,8 +300,15 @@ export default function SpecialistProfilePage() {
         setAvatarPending(true);
         playSuccessChime();
         showToast("success", "عکس پروفایل ثبت شد و پس از بررسی تیم کاریکسو نمایش داده می‌شود");
+        // Replace the local blob preview with the server-side pending photo
+        // so the preview survives a reload exactly as the server sees it.
+        await loadPersonnelPhotoState();
       } else {
         showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
+        // A refusal such as PHOTO_REVIEW_PENDING means an earlier photo is
+        // already queued — show that pending photo instead of nothing.
+        // Keep the finally-block from clearing the restored preview.
+        if ((await loadPersonnelPhotoState()) === "pending") pendingKept = true;
       }
     } catch (error) {
       showToast("error", error instanceof Error && error.message ? error.message : "فایل تصویر معتبر نیست");
@@ -291,6 +329,9 @@ export default function SpecialistProfilePage() {
       });
       if (res.ok) {
         setAvatar(null);
+        setAvatarPreview(null);
+        setAvatarPending(false);
+        setAvatarRejectionReason(null);
         setRemoveAvatarTarget(false);
         showToast("success", "تصویر پروفایل حذف شد");
         try {
@@ -427,8 +468,11 @@ export default function SpecialistProfilePage() {
           workHours:
             workDays.length > 0 ? { days: workDays, start: workStart, end: workEnd } : null,
           workHistory,
-          provinceId,
-          cityId: citySlug,
+          // Empty picker state is sent as explicit nulls (never ""): ""
+          // is not a provinces/cities id and used to fail the FK check,
+          // rolling back the whole save — bio included.
+          provinceId: provinceId || null,
+          cityId: citySlug || null,
           maxTravelDistance,
           address,
         }),
@@ -582,6 +626,12 @@ export default function SpecialistProfilePage() {
                   {isAvailable ? "آماده دریافت پروژه جدید" : "غیرفعال (عدم پذیرش)"}
                 </span>
               </div>
+
+              {avatarRejectionReason && !avatarPending && (
+                <p className="mt-2 text-[11px] leading-relaxed text-red-300">
+                  عکس پروفایل ارسالی شما در بررسی تأیید نشد: {avatarRejectionReason} — با دوربین، عکس تازه‌ای ارسال کنید.
+                </p>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">
@@ -685,15 +735,41 @@ export default function SpecialistProfilePage() {
         <div id="about" className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 scroll-mt-24">
           <h3 className="font-bold text-sm text-zinc-200 mb-3">درباره و بیوگرافی کاری</h3>
           {editing ? (
-            <textarea
-              value={bio}
-              aria-label="درباره من"
-              onChange={(e) => setBio(e.target.value)}
-              rows={4}
-              className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none focus:border-blue-500 resize-none"
-            />
+            <div className="space-y-4">
+              <textarea
+                value={bio}
+                aria-label="درباره من"
+                onChange={(e) => setBio(e.target.value)}
+                rows={4}
+                placeholder="خودتان را معرفی کنید: تخصص، تجربه و شیوهٔ کاری‌تان…"
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-3 text-xs sm:text-sm text-white outline-none focus:border-blue-500 resize-none"
+              />
+              <div>
+                <div className="text-xs font-bold text-zinc-300 mb-2">استان و شهر محل فعالیت</div>
+                <LocationPicker
+                  provinceSlug={provinceId}
+                  citySlug={citySlug}
+                  onChange={({ provinceSlug: nextProvinceSlug, citySlug: nextCitySlug }) => {
+                    setProvinceId(nextProvinceSlug);
+                    setCitySlug(nextCitySlug);
+                  }}
+                  layout="stacked"
+                />
+                <p className="text-[11px] leading-relaxed text-zinc-500 mt-2">
+                  انتخاب استان و شهر اختیاری است و به مشتریان کمک می‌کند متخصص نزدیک خود را پیدا کنند.
+                </p>
+              </div>
+            </div>
           ) : (
-            <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">{profile.bio || "توضیحاتی ثبت نشده است."}</p>
+            <div className="space-y-2">
+              <p className="text-xs sm:text-sm leading-relaxed text-zinc-300">{profile.bio || "توضیحاتی ثبت نشده است."}</p>
+              {(profile.provinceName || profile.cityName) && (
+                <p className="text-[11px] text-zinc-500 flex items-center gap-1.5">
+                  <MapPin size={12} />
+                  محل فعالیت: {[profile.provinceName, profile.cityName].filter(Boolean).join("، ")}
+                </p>
+              )}
+            </div>
           )}
         </div>
 

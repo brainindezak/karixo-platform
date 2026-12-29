@@ -29,6 +29,10 @@ test("specialist avatar staging upload chain and refusal messages", { skip: !soc
   process.env.STORAGE_PROVIDER = "disk";
   process.env.KARIXO_STORAGE_ROOT = mkdtempSync(join(tmpdir(), "karixo-avatar-upload-"));
   process.env.KARIXO_UPLOAD_SCAN_POLICY = "allow-unscanned";
+  // Disk signed URLs are HMAC'd with this secret (production falls back to
+  // AUTH_PASSWORD_PEPPER); without it getSignedUrl returns null and the
+  // file endpoint answers 503 even for an authorized owner.
+  process.env.KARIXO_STORAGE_URL_SECRET = "avatar-suite-disk-url-secret";
 
   const { db, pool } = await import("../../src/db");
   const schema = await import("../../src/db/schema");
@@ -114,6 +118,23 @@ test("specialist avatar staging upload chain and refusal messages", { skip: !soc
     const currentBody = await current.json();
     assert.equal(current.status, 200);
     assert.equal(currentBody.data.profile?.status, "pending");
+
+    // The pending profile photo must be previewable by its owner at the
+    // returned fileUrl (private avatars staging), while another account is
+    // refused. Before the authorizeStoredFile avatars branch, the owner
+    // got 403 on their own just-uploaded photo and reviewers saw a broken
+    // image — the upload looked lost on both sides.
+    const { GET: fileGET } = await import("../../src/app/api/files/[id]/route");
+    const fileRequest = (user: string) => new NextRequest(`https://fixture.invalid${stagedBody.data.url}?format=json`, {
+      headers: { cookie: cookies.get(user)!, origin: "https://fixture.invalid" },
+    });
+    const ownPreview = await fileGET(fileRequest("s"), { params: Promise.resolve({ id: stagedBody.data.id }) });
+    const ownPreviewBody = await ownPreview.json().catch(() => null);
+    assert.equal(ownPreview.status, 200, `owner must preview the pending profile photo (${JSON.stringify(ownPreviewBody)})`);
+    assert.equal(ownPreviewBody?.success, true);
+    assert.ok(typeof ownPreviewBody?.data?.url === "string" && ownPreviewBody.data.url.length > 0, "owner preview must resolve to a signed URL");
+    const strangerPreview = await fileGET(fileRequest("inc"), { params: Promise.resolve({ id: stagedBody.data.id }) });
+    assert.equal(strangerPreview.status, 403, `another account must not read the private pending photo (status ${strangerPreview.status})`);
   } finally {
     await pool.end();
   }

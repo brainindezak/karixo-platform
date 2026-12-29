@@ -252,12 +252,25 @@ export async function GET(req: NextRequest) {
           personnelPhoto: (() => {
             const photo = photoByProfile.get(r.profile.id);
             if (!photo) return null;
+            // Personal photos live in documents/personnel-photo and stay
+            // private forever; profile photos stage privately in the
+            // avatars bucket and flip public only on approval. Both kinds
+            // must reach the reviewer at /api/files (which re-checks access
+            // and the personnel-photo link) — gating on the documents
+            // bucket alone silently hid every profile photo from review.
+            const imageInBounds = ["image/jpeg", "image/png", "image/webp"].includes(photo.contentType) &&
+              photo.byteSize >= 1 && photo.byteSize <= 5 * 1024 * 1024;
+            const personalPhotoFile = photo.fileBucket === "documents" &&
+              photo.fileFolder?.toLowerCase() === "personnel-photo" &&
+              photo.fileVisibility === "private" && imageInBounds;
+            const profilePhotoFile = photo.photoKind === "profile" && photo.fileBucket === "avatars" &&
+              ["avatar", "avatars", "profile"].includes(photo.fileFolder?.toLowerCase() ?? "") &&
+              (photo.fileVisibility === "private" || (photo.fileVisibility === "public" && photo.status === "approved")) &&
+              imageInBounds;
             const privatePersonnelPhoto = Boolean(
               canReviewDocuments && photo.fileOwnerUserId === photo.specialistUserId &&
               photo.userRole === "specialist" && photo.userActive && !photo.userDeletedAt && !photo.userSuspendedAt &&
-              photo.fileBucket === "documents" && photo.fileFolder?.toLowerCase() === "personnel-photo" &&
-              photo.fileVisibility === "private" && ["image/jpeg", "image/png", "image/webp"].includes(photo.contentType) &&
-              photo.byteSize >= 1 && photo.byteSize <= 5 * 1024 * 1024
+              (personalPhotoFile || profilePhotoFile)
             );
             return {
               id: photo.id,

@@ -97,6 +97,26 @@ export async function authorizeStoredFile(
         or(sql`${requests.status} IN ('waiting_for_offers', 'offers_received')`, eq(requests.selectedSpecialistId, specialistProfiles.id), sql`${offers.id} IS NOT NULL`))).limit(1);
     return related ? file : null;
   }
+  // Specialist profile-photo staging: a private avatars-bucket image the
+  // owner uploaded for review. The owner must be able to preview their own
+  // pending photo, and a reviewer must be able to judge it — without this
+  // branch every pending profile photo was a dead /api/files URL for both
+  // (the documents-only check below rejected the avatars bucket outright).
+  // Anything else in the avatars bucket stays fail-closed.
+  if (file.bucket === "avatars" && ["avatar", "avatars", "profile"].includes(folder) &&
+      (file.contentType ?? "").startsWith("image/")) {
+    if (file.ownerUserId === caller.id) return file;
+    if (!isStaffRole(caller.role) || caller.mustChangePassword) return null;
+    const permissions = await resolvePermissionsForUser(caller);
+    if (!permissions.includes("*") && !permissions.includes("admin.specialists.verify")) return null;
+    const [photo] = await db.select({ id: specialistPersonnelPhotos.id }).from(specialistPersonnelPhotos)
+      .innerJoin(specialistProfiles, eq(specialistPersonnelPhotos.specialistId, specialistProfiles.id))
+      .innerJoin(users, eq(users.id, specialistProfiles.userId))
+      .where(and(eq(specialistPersonnelPhotos.fileId, file.id), eq(specialistPersonnelPhotos.photoKind, "profile"), eq(specialistProfiles.userId, file.ownerUserId),
+        eq(users.role, "specialist"), eq(users.isActive, true), sql`${users.deletedAt} IS NULL`, sql`${users.suspendedAt} IS NULL`))
+      .limit(1);
+    return photo ? file : null;
+  }
   if (file.bucket !== "documents" || !PRIVATE_FOLDERS.has(folder)) return null;
   if (file.ownerUserId === caller.id) return file;
   if (!isStaffRole(caller.role) || caller.mustChangePassword) return null;

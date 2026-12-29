@@ -77,6 +77,20 @@ export default function ProfilePage() {
         setAvatar(data.avatarUrl ?? null);
         setNamesLocked(data.namesLocked === true);
         setLocationLoaded(true);
+        // A specialist's pending profile photo lives in the review queue,
+        // not in avatarUrl — restore its preview so an upload from an
+        // earlier session does not look lost after a reload. Non-specialist
+        // accounts get a harmless 403 here and keep their current state.
+        void fetch("/api/specialists/me/personnel-photo", { headers: authHeaders(), cache: "no-store" })
+          .then((r) => r.json())
+          .then((body) => {
+            if (cancelled) return;
+            const photo = body?.data?.profile;
+            if (photo?.status === "pending" && typeof photo.fileUrl === "string" && photo.fileUrl) {
+              setAvatarPreview(photo.fileUrl);
+            }
+          })
+          .catch(() => undefined);
       } catch {
         // Keep the session snapshot usable; location fields stay omitted on save.
       }
@@ -233,9 +247,9 @@ export default function ProfilePage() {
 
         <div className="surface-card flex items-center gap-5 p-6">
           <div className="relative shrink-0">
-            {avatar ? (
+            {(avatarPreview || avatar) ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img loading="lazy" decoding="async" src={avatar} alt="تصویر پروفایل" className="h-20 w-20 rounded-full border-2 border-accent/40 object-cover" />
+              <img loading="lazy" decoding="async" src={avatarPreview || avatar || ""} alt="تصویر پروفایل" className="h-20 w-20 rounded-full border-2 border-accent/40 object-cover" />
             ) : (
               <div className="flex h-20 w-20 items-center justify-center rounded-full border-2 border-accent/40 bg-accent/20 text-2xl font-bold text-accent">
                 {form.firstName?.[0] || "ک"}

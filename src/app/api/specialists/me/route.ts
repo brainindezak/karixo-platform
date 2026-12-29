@@ -6,7 +6,7 @@ import {
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { enterRlsUserIdentity, withRlsUserTransaction } from "@/db/rls-identity";
-import { users, specialistProfiles, specialistPrivateProfiles, cities } from "@/db/schema";
+import { users, specialistProfiles, specialistPrivateProfiles, cities, provinces } from "@/db/schema";
 import { requireCallerUser } from "../../_lib/slice";
 import {
   buildVerificationPolicy,
@@ -121,8 +121,16 @@ export async function PATCH(req: NextRequest) {
 
     // Field-level validation (server authority, mirrors the UI rules).
     if (patch.bio !== undefined) {
-      const bio = String(patch.bio).trim();
-      if (bio.length > 2000) {
+      // `null` clears the bio. Any other non-string is a client validation
+      // error — String(null) would otherwise persist the literal text "null".
+      if (patch.bio !== null && typeof patch.bio !== "string") {
+        return NextResponse.json(
+          { error: "VALIDATION_ERROR", message: "درباره من نامعتبر است" },
+          { status: 400 }
+        );
+      }
+      const bio = patch.bio === null ? null : patch.bio.trim();
+      if (bio !== null && bio.length > 2000) {
         return NextResponse.json(
           { error: "VALIDATION_ERROR", message: "درباره من حداکثر ۲۰۰۰ کاراکتر" },
           { status: 400 }
@@ -198,19 +206,65 @@ export async function PATCH(req: NextRequest) {
       patch.maxTravelDistance = Math.round(km);
     }
     if (patch.provinceId !== undefined || patch.cityId !== undefined) {
-      const provinceId = String(patch.provinceId ?? ctx.profile.provinceId ?? "");
-      const cityId = String(patch.cityId ?? ctx.profile.cityId ?? "");
-      if (provinceId && cityId) {
-        const [city] = await db
-          .select({ id: cities.id })
-          .from(cities)
-          .where(eq(cities.id, cityId))
+      // Empty strings must never reach the FK columns. The profile form's
+      // empty state is "" (a specialist who never picked a location has
+      // NULL geo in the DB), and "" is not a provinces/cities id — writing
+      // it rolled back the ENTIRE patch (bio included) with a foreign-key
+      // violation surfaced as a generic 500. Normalize ""/whitespace to
+      // null (explicit clear), then validate the effective pair: a missing
+      // side falls back to the stored value, a present side must exist and
+      // the city must belong to the province.
+      const normalizeGeoId = (value: unknown): string | null | undefined => {
+        if (value === undefined) return undefined;
+        if (value === null) return null;
+        if (typeof value !== "string") return undefined;
+        const trimmed = value.trim();
+        return trimmed === "" ? null : trimmed;
+      };
+      const provinceInvalid = (): NextResponse => NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "استان انتخابی معتبر نیست" },
+        { status: 400 }
+      );
+      const cityInvalid = (): NextResponse => NextResponse.json(
+        { error: "VALIDATION_ERROR", message: "شهر انتخابی معتبر نیست" },
+        { status: 400 }
+      );
+      let provinceId: string | null | undefined;
+      let cityId: string | null | undefined;
+      if (patch.provinceId !== undefined) {
+        provinceId = normalizeGeoId(patch.provinceId);
+        if (provinceId === undefined) return provinceInvalid();
+        patch.provinceId = provinceId;
+      }
+      if (patch.cityId !== undefined) {
+        cityId = normalizeGeoId(patch.cityId);
+        if (cityId === undefined) return cityInvalid();
+        patch.cityId = cityId;
+      }
+      const effectiveProvinceId = provinceId !== undefined ? provinceId : ctx.profile.provinceId ?? null;
+      const effectiveCityId = cityId !== undefined ? cityId : ctx.profile.cityId ?? null;
+      if (effectiveProvinceId !== null) {
+        const [province] = await db
+          .select({ id: provinces.id })
+          .from(provinces)
+          .where(eq(provinces.id, effectiveProvinceId))
           .limit(1);
-        if (!city) {
-          return NextResponse.json(
-            { error: "VALIDATION_ERROR", message: "شهر انتخابی معتبر نیست" },
-            { status: 400 }
-          );
+        if (!province) return provinceInvalid();
+      }
+      if (effectiveCityId !== null) {
+        const [city] = await db
+          .select({ id: cities.id, provinceId: cities.provinceId })
+          .from(cities)
+          .where(eq(cities.id, effectiveCityId))
+          .limit(1);
+        if (!city) return cityInvalid();
+        if (effectiveProvinceId !== null && city.provinceId !== effectiveProvinceId) {
+          return cityInvalid();
+        }
+        // A city without its province is an inconsistent pair; mirror the
+        // users/profile rule and derive the province from the city.
+        if (effectiveProvinceId === null && city.provinceId) {
+          patch.provinceId = city.provinceId;
         }
       }
     }
