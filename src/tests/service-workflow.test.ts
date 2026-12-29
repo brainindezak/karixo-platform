@@ -381,10 +381,15 @@ console.log("\n══════ 42. SERVICE WORKFLOW & CAPABILITY CONFIG ═�
           offenders.push(`${f}: declares duplicate document metadata`);
         }
       }
-      if (!qualificationsPage.includes("visibleDocumentRequirements.map") ||
-          !qualificationsPage.includes("DocumentSubmissionCard") ||
-          !qualificationsPage.includes("fetch(\"/api/specialists/me\"")) {
-        offenders.push("profile page does not consume the server-resolved policy and submission card");
+      if (!verificationPage.includes("visibleDocumentRequirements.map") ||
+          !verificationPage.includes("DocumentSubmissionCard") ||
+          !verificationPage.includes("fetch(\"/api/specialists/me\"")) {
+        offenders.push("identity page does not consume the server-resolved policy and submission card");
+      }
+      if (qualificationsPage.includes("visibleDocumentRequirements.map") ||
+          qualificationsPage.includes('id="documents"') ||
+          qualificationsPage.includes('id="experience"')) {
+        offenders.push("profile page still hosts the moved documents/experience sections");
       }
       if (!verificationPage.includes("SpecialistOnboardingVerification")) {
         offenders.push("identity page does not delegate to the live identity/photo onboarding surface");

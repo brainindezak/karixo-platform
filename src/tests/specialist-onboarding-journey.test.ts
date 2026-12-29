@@ -351,9 +351,11 @@ describe("legacy identity documents retire once identity is approved", () => {
     }
     assert.match(review, /resolveIdentityReviewStatus/);
     assert.match(review, /specialistOnboardingIdentity/, "review reads live evidence before recomputing");
-    const page = read("src/app/specialist/profile/page.tsx");
-    assert.match(page, /visibleDocumentRequirements/, "qualifications filters retired identity cards");
+    const page = read("src/app/specialist/trust/page.tsx");
+    assert.match(page, /visibleDocumentRequirements/, "identity page filters retired identity cards");
     assert.match(page, /IDENTITY_REQUIRED_DOCUMENT_TYPES/);
+    const profile = read("src/app/specialist/profile/page.tsx");
+    assert.doesNotMatch(profile, /visibleDocumentRequirements/, "documents moved off the profile page");
   });
 });
 

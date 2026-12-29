@@ -216,7 +216,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       kind: "documents",
       titleFa: "مدارک و گواهینامه اضافه کنید",
       bodyFa: "فعالیت شما آزاد است؛ مدارک حرفه‌ای تاییدشده تا ۲۰ امتیاز اعتماد می‌سازند.",
-      href: "/specialist/profile#documents",
+      href: "/specialist/trust#documents",
       pointsAvailable: PROFESSIONAL_TRUST_MAX.documents,
     });
   }
@@ -238,7 +238,7 @@ export function trustSuggestionsFor(ev: ProfessionalTrustEvidence): TrustSuggest
       bodyFa: ev.experienceYears > 0 || ev.workHistoryCount > 0
         ? "سابقه اعلام‌شده‌تان ثبت شده است؛ با بارگذاری مدرک تجربه تاییدشده، امتیاز مستند سابقه را می‌گیرید و برچسب «سابقه کاری مستند» نمایش داده می‌شود."
         : "فعالیت شما آزاد است؛ سابقه اعلام‌شده تا ۵ امتیاز و مدرک تجربه تاییدشده ۱۰ امتیاز اعتماد دارد.",
-      href: "/specialist/profile#about",
+      href: "/specialist/trust#experience",
       pointsAvailable: EXPERIENCE_DOCUMENTED_POINTS,
     });
   }
