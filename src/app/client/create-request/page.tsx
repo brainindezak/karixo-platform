@@ -21,7 +21,7 @@ interface CatalogSpecialty { id: string; slug: string; name: string; }
 interface CatalogSubcategory { id: string; slug: string; name: string; specialties: CatalogSpecialty[]; }
 interface CatalogCategory { id: string; slug: string; name: string; icon: string | null; subcategories: CatalogSubcategory[]; }
 import { canUploadDirect, uploadDirect } from "@/core/utils/direct-upload";
-import { processImage, uploadImage } from "@/core/utils/image";
+import { processImage, uploadImageDetailed } from "@/core/utils/image";
 import { validateUploadFile } from "@/services/storage/file-limits";
 import { playClickTick, playEscrowTick } from "@/core/sound/soundEngine";
 
@@ -44,9 +44,12 @@ function CreateRequestForm() {
     setUploading(true);
     try {
       let url: string | null = null;
+      let uploadError: string | null = null;
       if (file.type.startsWith("image/")) {
         const processed = await processImage(file, { maxDimension: 1280, quality: 0.82 });
-        url = await uploadImage(processed.blob, "requests", authHeaders);
+        const staged = await uploadImageDetailed(processed.blob, "requests", authHeaders);
+        url = staged.url;
+        uploadError = staged.message;
       } else if (canUploadDirect(file, "requests")) {
         url = await uploadDirect(file, "requests", authHeaders);
       } else {
@@ -65,10 +68,10 @@ function CreateRequestForm() {
         setAttachments((prev) => (prev.includes(url) ? prev : [...prev, url]));
         showToast("success", "فایل با موفقیت پیوست شد");
       } else {
-        showToast("error", "خطا در بارگذاری فایل");
+        showToast("error", uploadError || "خطا در بارگذاری فایل");
       }
-    } catch {
-      showToast("error", "فایل نامعتبر است");
+    } catch (error) {
+      showToast("error", error instanceof Error && error.message ? error.message : "فایل نامعتبر است");
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";

@@ -254,7 +254,7 @@ function DocumentsAndHistoryBox({
                 <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{evidence.evidenceHintFa}</p>
               )}
             </div>
-            <Link href="/specialist/profile#about" className="shrink-0">
+            <Link href="/specialist/profile#experience" className="shrink-0">
               <Button size="sm" variant="outline">تکمیل سابقه در پروفایل</Button>
             </Link>
           </div>

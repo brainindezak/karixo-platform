@@ -1109,7 +1109,7 @@ function testVerificationPolicyResolver() {
     trustPage.includes("function DocumentsAndHistoryBox") &&
       trustPage.includes("مدارک و مجوزها و سوابق کاری مستند") &&
       trustPage.includes('e.kind === "history"') &&
-      trustPage.includes('href="/specialist/profile#about"') &&
+      trustPage.includes('href="/specialist/profile#experience"') &&
       trustPage.includes('href="/specialist/profile#documents"') &&
       trustPage.includes("beforePersonnelPhoto={") &&
       trustPage.includes("<DocumentsAndHistoryBox historyRequirements={historyRequirements} />") &&

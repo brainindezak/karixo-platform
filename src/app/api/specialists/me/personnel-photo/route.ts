@@ -10,6 +10,7 @@ import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
 import { specialistPersonnelPhotos, specialistProfiles, storedFiles } from "@/db/schema";
 import { accessUrlForFile, storedFileIdFromAccessPath } from "@/app/api/_lib/files";
 import { readChatJson } from "@/app/api/_lib/chat-access";
+import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
 // Mission 9: two photo kinds share this endpoint. 'personal' is the private
@@ -38,7 +39,8 @@ function withSpecialist<T>(req: NextRequest, work: (auth: SpecialistAuth) => Pro
 }
 
 export async function GET(req: NextRequest) {
-  return withSpecialist(req, async (auth) => {
+  try {
+    return await withSpecialist(req, async (auth) => {
     const rows = await db.select({
       id: specialistPersonnelPhotos.id,
       fileId: specialistPersonnelPhotos.fileId,
@@ -63,11 +65,16 @@ export async function GET(req: NextRequest) {
     const profile = serialize(rows.find((r) => r.photoKind === "profile"));
     // `photo` keeps the legacy latest-photo shape for older clients.
     return NextResponse.json({ success: true, data: { photo: serialize(rows[0]), personal, profile } }, { headers: PRIVATE_HEADERS });
-  });
+    });
+  } catch (cause) {
+    console.warn("Specialist personnel photo status failed", { code: safeServiceErrorCode(cause) });
+    return error("PERSONNEL_PHOTO_UNAVAILABLE", "دریافت وضعیت عکس‌ها ممکن نشد؛ صفحه را تازه‌سازی کنید", 503);
+  }
 }
 
 export async function POST(req: NextRequest) {
-  return withSpecialist(req, async (auth) => {
+  try {
+    return await withSpecialist(req, async (auth) => {
     const limited = await enforceRateLimit(req, "specialist:personnel-photo", { max: 5, windowMs: 60 * 60_000 }, auth.userId);
     if (limited) return limited;
     const parsed = bodySchema.safeParse(await readChatJson(req, 4096));
@@ -146,5 +153,11 @@ export async function POST(req: NextRequest) {
       console.warn("Specialist personnel photo submission failed", { failure: code.replace(/[^A-Z0-9_]/g, "").slice(0, 80) || "DATABASE_ERROR" });
       return error("SUBMISSION_UNCONFIRMED", "ثبت عکس تایید نشد؛ پیش از بارگذاری دوباره وضعیت را بررسی کنید", 503);
     }
-  });
+    });
+  } catch (cause) {
+    // Pre-processing faults (onboarding facts, ALS/DB) must still answer
+    // JSON with a Persian message — never an HTML error page.
+    console.warn("Specialist personnel photo submission failed (pre-processing)", { code: safeServiceErrorCode(cause) });
+    return error("SUBMISSION_UNCONFIRMED", "ثبت عکس تایید نشد؛ وضعیت را بررسی کنید و در صورت نیاز دوباره تلاش کنید", 503);
+  }
 }

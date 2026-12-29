@@ -1,5 +1,5 @@
 import { canUploadDirect, uploadDirect } from "./direct-upload";
-import { isAllowedUploadMime, validateUploadFile } from "@/services/storage/file-limits";
+import { isAllowedUploadMime, MAX_UPLOAD_BYTES, MIN_UPLOAD_BYTES, validateUploadFile } from "@/services/storage/file-limits";
 // ─── KARIXO IMAGE UTILITIES (client) ───────────────────────────────────────
 // Client-side image processing pipeline: original → validate → compress →
 // convert WebP → optimize quality. Keeps payloads small before they reach
@@ -10,6 +10,29 @@ export interface ProcessedImage {
   url: string;
   width: number;
   height: number;
+}
+
+/** Originals larger than the 5MB storage cap are fine — they are resized
+ * and re-encoded before upload, and the RESULT is capped again. Only
+ * decode-stage bombs are refused here. */
+export const MAX_IMAGE_DECODE_BYTES = 30 * 1024 * 1024;
+
+/**
+ * Pre-decode validation for user-picked images. Applying the 5MB storage
+ * cap to the ORIGINAL file (the previous behavior) rejected virtually
+ * every real phone photo before compression could shrink it.
+ */
+export function validateImageFileForProcessing(file: Pick<File, "size" | "type">): string | null {
+  if (!Number.isSafeInteger(file.size) || file.size < MIN_UPLOAD_BYTES) {
+    return "فایل خالی یا نامعتبر است";
+  }
+  if (file.size > MAX_IMAGE_DECODE_BYTES) {
+    return "حجم فایل بیش از حد مجاز است (حداکثر ۳۰ مگابایت)";
+  }
+  if (!file.type.startsWith("image/") || !isAllowedUploadMime(file.type)) {
+    return "فقط تصویر JPEG، PNG، WebP یا GIF مجاز است؛ اگر فایل عکس آیفون (HEIC) است، ابتدا آن را به JPEG تبدیل کنید";
+  }
+  return null;
 }
 
 /**
@@ -24,13 +47,9 @@ export function processImage(
   const { maxDimension = 1024, quality = 0.82 } = opts;
 
   return new Promise((resolve, reject) => {
-    const validationError = validateUploadFile(file);
+    const validationError = validateImageFileForProcessing(file);
     if (validationError) {
       reject(new Error(validationError));
-      return;
-    }
-    if (!file.type.startsWith("image/") || !isAllowedUploadMime(file.type)) {
-      reject(new Error("فایل تصویر معتبر نیست"));
       return;
     }
 
@@ -63,6 +82,10 @@ export function processImage(
             reject(new Error("پردازش تصویر ناموفق بود"));
             return;
           }
+          if (blob.size > MAX_UPLOAD_BYTES) {
+            reject(new Error("حجم تصویر پس از پردازش بیش از حد مجاز است (حداکثر ۵ مگابایت)"));
+            return;
+          }
           resolve({ blob, url: URL.createObjectURL(blob), width, height });
         },
         mime,
@@ -71,7 +94,7 @@ export function processImage(
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error("بارگذاری تصویر ناموفق بود"));
+      reject(new Error("خواندن تصویر ناموفق بود؛ فایل ممکن است خراب باشد یا فرمت آن (مانند HEIC آیفون) در مرورگر پشتیبانی نشود"));
     };
     img.src = url;
   });
@@ -100,9 +123,10 @@ export async function uploadImageDetailed(
   if (validationError) return { url: null, message: validationError };
   if (canUploadDirect(blob, folder)) {
     const direct = await uploadDirect(blob, folder, authHeaders);
-    return direct
-      ? { url: direct, message: null }
-      : { url: null, message: "بارگذاری مستقیم تصویر انجام نشد؛ دوباره تلاش کنید" };
+    if (direct) return { url: direct, message: null };
+    // Direct staging is only an optimization: when it cannot complete
+    // (presign refused, storage CORS, timeout), fall through to the
+    // authoritative server upload instead of failing the user's flow.
   }
   const form = new FormData();
   form.append("file", file);
