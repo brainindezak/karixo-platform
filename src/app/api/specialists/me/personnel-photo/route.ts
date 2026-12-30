@@ -7,16 +7,17 @@ import { readSpecialistOnboardingFacts } from "@/core/specialist/onboarding-fact
 import { withCallerUser } from "@/app/api/_lib/slice";
 import { getSpecialistContext } from "@/app/api/_lib/specialist";
 import { enforceRateLimit } from "@/app/api/_lib/rate-limit";
-import { specialistPersonnelPhotos, specialistProfiles, storedFiles } from "@/db/schema";
+import { specialistPersonnelPhotos, specialistProfiles, storedFiles, users } from "@/db/schema";
 import { accessUrlForFile, storedFileIdFromAccessPath } from "@/app/api/_lib/files";
 import { readChatJson } from "@/app/api/_lib/chat-access";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
 
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer" };
-// Mission 9: two photo kinds share this endpoint. 'personal' is the private
-// identity portrait (documents bucket, never public); 'profile' is the
-// public-facing profile photo (avatars bucket, private until an admin
-// approves it, then promoted to users.avatarUrl).
+// Two photo kinds share this endpoint. 'personal' is the private identity
+// portrait (documents bucket, never public, admin-reviewed). 'profile' is
+// the public-facing profile photo (avatars bucket) and publishes
+// IMMEDIATELY like a client avatar — approved + promoted to
+// users.avatarUrl in the same request, no admin-review condition.
 const bodySchema = z.strictObject({
   fileUrl: z.string().min(1).max(100),
   photoKind: z.enum(["personal", "profile"]).optional(),
@@ -83,13 +84,18 @@ export async function POST(req: NextRequest) {
     if (!fileId) return error("INVALID_INPUT", "عکس باید از مسیر بارگذاری خصوصی انتخاب شود", 400);
     const photoKind = parsed.data.photoKind ?? "personal";
 
-    const facts = await readSpecialistOnboardingFacts(db, auth.ctx.profile.id);
-    if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
-      return error("SERVICE_CONFIGURATION_REQUIRED", "ابتدا یک خدمت فعال و تنظیمات نحوهٔ ارائهٔ آن را تکمیل کنید", 409);
+    // The service-ready gate applies to the private identity portrait
+    // ('personal') only. Profile photos publish immediately with no
+    // onboarding precondition — identical to the client avatar path.
+    if (photoKind === "personal") {
+      const facts = await readSpecialistOnboardingFacts(db, auth.ctx.profile.id);
+      if (!facts.hasClaimedService || !facts.hasServiceConfiguration) {
+        return error("SERVICE_CONFIGURATION_REQUIRED", "ابتدا یک خدمت فعال و تنظیمات نحوهٔ ارائهٔ آن را تکمیل کنید", 409);
+      }
     }
-    // Mission 9: photos are OPTIONAL trust evidence. No identity inquiry is
-    // required before submitting either kind; the RLS insert policy mirrors
-    // this (service-ready + kind-branched private file only).
+    // Personal photos are OPTIONAL trust evidence. No identity inquiry is
+    // required before submitting one; the RLS insert policy mirrors this
+    // (service-ready + kind-branched private file only).
     try {
       const photo = await withRlsUserTransaction(db, { kind: "user", subject: auth.userId }, async (tx) => {
         // Serialize submissions on the owner profile, including the no-existing-
@@ -107,13 +113,14 @@ export async function POST(req: NextRequest) {
             eq(specialistPersonnelPhotos.status, "pending"),
           ))
           .limit(1).for("update");
-        if (pending) throw new Error("PHOTO_REVIEW_PENDING");
+        // Only the identity portrait queues for review; a profile photo may
+        // be replaced at any time (it publishes immediately below).
+        if (pending && photoKind === "personal") throw new Error("PHOTO_REVIEW_PENDING");
         const fileConditions = photoKind === "profile"
           ? [
               eq(storedFiles.id, fileId),
               eq(storedFiles.ownerUserId, auth.userId),
               eq(storedFiles.bucket, "avatars"),
-              eq(storedFiles.visibility, "private"),
             ]
           : [
               eq(storedFiles.id, fileId),
@@ -129,21 +136,29 @@ export async function POST(req: NextRequest) {
         if (photoKind === "profile" && !["avatar", "avatars", "profile"].includes(file.folder.toLowerCase())) {
           throw new Error("PRIVATE_PHOTO_FILE_REQUIRED");
         }
+        const isProfile = photoKind === "profile";
         const [inserted] = await tx.insert(specialistPersonnelPhotos).values({
           specialistId: auth.ctx.profile.id,
           fileId: file.id,
           photoKind,
-          status: "pending",
+          status: isProfile ? "approved" : "pending",
+          ...(isProfile ? { reviewedAt: new Date() } : {}),
         }).returning({ id: specialistPersonnelPhotos.id, submittedAt: specialistPersonnelPhotos.submittedAt });
         if (!inserted) throw new Error("PHOTO_SUBMISSION_UNCONFIRMED");
+        // Immediate publication: the profile photo becomes the public
+        // avatar in the same transaction (client-avatar parity).
+        if (isProfile) {
+          await tx.update(users).set({ avatarUrl: accessUrlForFile(file.id), updatedAt: new Date() })
+            .where(eq(users.id, auth.userId));
+        }
         return inserted;
       });
       return NextResponse.json({ success: true, data: {
         id: photo.id,
-        status: "pending",
+        status: photoKind === "profile" ? "approved" : "pending",
         submittedAt: photo.submittedAt.toISOString(),
         fileUrl: accessUrlForFile(fileId),
-      }, message: "عکس پرسنلی به‌صورت خصوصی ثبت شد و برای بررسی ادمین در صف قرار گرفت" }, { status: 201, headers: PRIVATE_HEADERS });
+      }, message: photoKind === "profile" ? "عکس پروفایل شما با موفقیت منتشر شد" : "عکس پرسنلی به‌صورت خصوصی ثبت شد و برای بررسی ادمین در صف قرار گرفت" }, { status: 201, headers: PRIVATE_HEADERS });
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : "";
       if (code === "PHOTO_REVIEW_PENDING") return error(code, "عکس قبلی هنوز در انتظار بررسی است", 409);

@@ -13,6 +13,7 @@ interface Report {
   id: string;
   reporterName: string | null;
   entityType: string;
+  entityId?: string;
   reportedUserName: string | null;
   category: string;
   description: string | null;
@@ -41,16 +42,22 @@ const entityTypeLabels: Record<string, string> = {
   message: "پیام",
   review: "نظر",
   offer: "پیشنهاد",
+  specialist: "متخصص",
 };
 
 export default function AdminReportsPage() {
   const [reports, setReports] = useState<Report[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>("all");
+  const [entityFilter, setEntityFilter] = useState<string>("all");
 
   useEffect(() => {
     let active = true;
-    const url = filter === "all" ? "/api/admin/reports" : `/api/admin/reports?status=${filter}`;
+    const params = new URLSearchParams();
+    if (filter !== "all") params.set("status", filter);
+    if (entityFilter !== "all") params.set("entityType", entityFilter);
+    const query = params.toString();
+    const url = query ? `/api/admin/reports?${query}` : "/api/admin/reports";
     fetch(url, { headers: authHeaders() })
       .then((r) => r.json())
       .then((d) => {
@@ -63,7 +70,7 @@ export default function AdminReportsPage() {
     return () => {
       active = false;
     };
-  }, [filter]);
+  }, [filter, entityFilter]);
 
   const pendingCount = reports.filter((r) => r.status === "pending").length;
 
@@ -104,6 +111,31 @@ export default function AdminReportsPage() {
               className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 filter === tab.id
                   ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                  : "bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-white"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Entity-type filter */}
+        <div className="flex gap-2 overflow-x-auto pb-2" role="group" aria-label="فیلتر نوع گزارش">
+          {[
+            { id: "all", label: "همه انواع" },
+            { id: "specialist", label: "متخصص" },
+            { id: "user", label: "کاربر" },
+            { id: "message", label: "پیام" },
+            { id: "review", label: "نظر" },
+            { id: "offer", label: "پیشنهاد" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setEntityFilter(tab.id)}
+              aria-pressed={entityFilter === tab.id}
+              className={`px-3.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                entityFilter === tab.id
+                  ? "bg-red-600/90 text-white shadow-md shadow-red-600/20"
                   : "bg-zinc-900/80 border border-zinc-800 text-zinc-400 hover:text-white"
               }`}
             >

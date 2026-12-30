@@ -28,7 +28,7 @@ const VALID_CATEGORIES = [
   "other",
 ] as const;
 
-const VALID_ENTITY_TYPES = ["user", "message", "review", "offer"] as const;
+const VALID_ENTITY_TYPES = ["user", "message", "review", "offer", "specialist"] as const;
 
 export async function POST(req: NextRequest) {
   const auth = await requireCallerUser(req);
@@ -128,6 +128,31 @@ export async function POST(req: NextRequest) {
         );
       }
       reportedUserId = rev.reviewerId;
+    } else if (entityType === "specialist") {
+      // Reporting a specialist profile directly (entityId = specialist
+      // profile id, as shown in the public /specialists/<id> URL).
+      // specialist_profiles is readable by ordinary users under RLS
+      // (marketplace boundary), so the owner resolution is a plain select;
+      // nothing beyond the owner id leaves the database.
+      const [profile] = await db
+        .select({ userId: specialistProfiles.userId })
+        .from(specialistProfiles)
+        .where(eq(specialistProfiles.id, entityId))
+        .limit(1);
+      if (!profile) {
+        return NextResponse.json(
+          { error: "NOT_FOUND", message: "متخصص مورد نظر یافت نشد" },
+          { status: 404 }
+        );
+      }
+      // Cannot report yourself
+      if (profile.userId === auth.callerUser.user.id) {
+        return NextResponse.json(
+          { error: "FORBIDDEN", message: "نمی‌توانید خودتان را گزارش کنید" },
+          { status: 403 }
+        );
+      }
+      reportedUserId = profile.userId;
     } else if (entityType === "offer") {
       const [off] = await db
         .select({ userId: offers.userId })

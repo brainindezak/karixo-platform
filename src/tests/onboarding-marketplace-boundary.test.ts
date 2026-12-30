@@ -88,10 +88,10 @@ assert.match(selector, /زیرشاخه‌های مرتبط با خدمت اصل�
 assert.doesNotMatch(selector, /removeSpecialty|toggleSpecialty/,
   "the required primary service has no remove/clear control");
 assert.match(runtimeDocker, /scripts\/hash-password\.mjs/);
-assert.match(fileUpload, /specialistProfilePhotoStaging/,
-    "Mission 9: specialist avatar uploads are private profile-photo review staging, never public media");
-assert.match(fileUpload, /!specialistProfilePhotoStaging/,
-  "the private staging path replaces the blanket avatar ban; promotion still requires admin review");
+assert.doesNotMatch(fileUpload, /specialistProfilePhotoStaging/,
+    "specialist avatar uploads publish immediately (no private review staging lane)");
+assert.match(fileUpload, /folder !== "avatar" && folder !== "avatars" && folder !== "profile"/,
+  "avatar folders are exempt from the specialist service-ready upload gate");
 assert.match(fileUpload, /scan === "unavailable" && \(isProductionRuntime\(\) \|\| hasConfiguredScanner\(\)/);
 assert.match(directUpload, /!isProductionRuntime\(\) && !hasConfiguredScanner\(\)/);
 assert.match(selector, /selectionError/);
@@ -100,10 +100,10 @@ assert.match(selector, /disabled=\{saving \|\| loadingSelection \|\| selectionEr
 assert.doesNotMatch(bankCardsApi, /allowDuringOnboarding: true/);
 assert.match(serviceConfigsApi, /requireCapability\(staff\.callerUser, "services", \{ allowDuringOnboarding: true \}\)/,
   "the service-claim/configuration endpoint is the explicit first onboarding write; other capability routes remain gated");
-assert.match(directUpload, /intent\.folder === 'avatars' && user\.role === 'specialist'/,
-    "Mission 9: direct-upload completion records specialist avatars as private review staging");
+assert.doesNotMatch(directUpload, /intent\.folder === 'avatars' && user\.role === 'specialist'/,
+  "direct-upload completion publishes specialist avatars immediately (no private review staging)");
 assert.doesNotMatch(directUpload, /chatError\(403, 'PHOTO_REVIEW_REQUIRED'\)/,
-  "direct specialist avatar staging is allowed privately; admin approval promotes it");
+  "direct uploads never demand photo review for avatars");
 assert.match(userProfileApi, /auth\.callerUser\.user\.role === "specialist"/);
 assert.match(onboardingApi, /enterRlsUserIdentity/);
 assert.match(specialtyApi, /enterRlsUserIdentity/);
@@ -112,8 +112,12 @@ assert.match(primarySelectionDb, /for\("update"\)/,
 assert.match(avatarBoundaryMigration, /AS RESTRICTIVE FOR SELECT TO karixo_runtime/);
 assert.match(avatarBoundaryMigration, /AS RESTRICTIVE FOR INSERT TO karixo_runtime/);
 assert.match(avatarBoundaryMigration, /karixo_rls_is_specialist_account/);
-assert.match(profileApi, /PHOTO_REVIEW_REQUIRED/);
-assert.match(profileApi, /body\.avatarUrl !== undefined && body\.avatarUrl !== null/);
+assert.doesNotMatch(profileApi, /error: "PHOTO_REVIEW_REQUIRED"/,
+  "specialists/me accepts a validated avatarUrl string (immediate publication)");
+assert.match(profileApi, /storedFileIdFromAccessPath\(body\.avatarUrl\)/,
+  "specialists/me validates the avatar value with the shared safety rule");
+assert.doesNotMatch(userProfileApi, /error: "PHOTO_REVIEW_REQUIRED"/,
+  "users/profile no longer rejects direct specialist avatar publishing");
 
 // Public pages must not call the customer-only specialist directory for
 // guests or non-client sessions (it returns 401/403 by design).

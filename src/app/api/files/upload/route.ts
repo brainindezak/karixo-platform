@@ -106,7 +106,10 @@ export async function POST(req: NextRequest) {
         // stay uploadable once the service setup exists, matching the DB
         // photo insert policy (0126) which no longer requires identity.
         const serviceReady = facts.hasClaimedService && facts.hasServiceConfiguration;
-        if (!serviceReady && folder !== "verification" && folder !== "personnel-photo") {
+        // Profile-photo folders are exempt too: the public avatar publishes
+        // immediately like a client avatar and never depends on onboarding
+        // completion (the DB publication guards were removed in 0147).
+        if (!serviceReady && folder !== "verification" && folder !== "personnel-photo" && folder !== "avatar" && folder !== "avatars" && folder !== "profile") {
           return NextResponse.json({ error: "ONBOARDING_REQUIRED", message: "ابتدا خدمت و تنظیمات ارائهٔ خدمت خود را در بخش خدمات تکمیل کنید", nextAction: "/specialist/services" }, { status: 403 });
         }
         if (folder === "personnel-photo" && !serviceReady) {
@@ -128,21 +131,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Mission 9: avatars-bucket uploads for specialists are the PRIVATE
-    // profile-photo review staging area — the file stays invisible (private)
-    // until an admin approves the profile photo and promotes it. Direct
-    // public-avatar writes remain impossible (users/profile 403; the only
-    // promotion path is the admin personnel-photo review).
-    const specialistProfilePhotoStaging =
-      auth.callerUser.user.role === "specialist" &&
-      bucketForFolder(folder) === "avatars" &&
-      ["avatar", "avatars", "profile"].includes(folder);
-    if (bucketForFolder(folder) === "avatars" && auth.callerUser.user.role === "specialist" && !specialistProfilePhotoStaging) {
-      return NextResponse.json({
-        error: "PHOTO_REVIEW_REQUIRED",
-        message: "تصویر هویتی باید از مسیر خصوصی مدارک احراز ارسال و بررسی شود",
-      }, { status: 403 });
-    }
+    // Specialist profile photos publish immediately (same public avatars
+    // lane as clients — no private staging, no admin-review condition).
 
     if (!(file instanceof File) || formData.getAll("file").length !== 1 || formData.getAll("folder").length > 1 || (field !== null && typeof field !== "string")) {
       return NextResponse.json(
@@ -223,7 +213,7 @@ export async function POST(req: NextRequest) {
     // Request attachments and KYC/chat files are private. On a local disk
     // there is no public bucket, so the attachment namespace is never exposed
     // without an owner/staff authorization check.
-    const privateObject = isPrivateFolder(folder) || specialistProfilePhotoStaging ||
+    const privateObject = isPrivateFolder(folder) ||
       ((signedS3 || provider === "disk") && bucket === "attachments");
     const prefix = signedS3 ? `${folder}/${provider}/v1` : folder === "chat" && provider !== "disk" && process.env.CHAT_MINIO_UPLOADS === "true" ? MINIO_CHAT_PREFIX.slice(0, -1) : folder;
     const key = randomObjectKey(prefix, ext);

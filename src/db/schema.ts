@@ -488,8 +488,9 @@ export const specialistPersonnelPhotos = pgTable("specialist_personnel_photos", 
   id: uuid("id").primaryKey().defaultRandom(),
   specialistId: text("specialist_id").notNull().references(() => specialistProfiles.id, { onDelete: "cascade" }),
   fileId: uuid("file_id").notNull().references(() => storedFiles.id, { onDelete: "restrict" }),
-  // 'personal' = private identity portrait (never public); 'profile' = the
-  // public-facing profile photo, publishable only after admin approval.
+  // 'personal' = private identity portrait (never public, admin-reviewed);
+  // 'profile' = the public-facing profile photo, published immediately by
+  // the specialist (client-avatar parity, migration 0147).
   photoKind: varchar("photo_kind", { length: 16 }).notNull().default("personal"),
   status: varchar("status", { length: 16 }).notNull().default("pending"),
   reviewedBy: text("reviewed_by").references(() => users.id, { onDelete: "set null" }),
@@ -499,7 +500,7 @@ export const specialistPersonnelPhotos = pgTable("specialist_personnel_photos", 
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check("specialist_personnel_photos_status_check", sql`${table.status} IN ('pending','approved','rejected')`),
-  check("specialist_personnel_photos_review_state_check", sql`(${table.status} = 'pending' AND ${table.reviewedBy} IS NULL AND ${table.reviewedAt} IS NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'approved' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'rejected' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NOT NULL AND length(btrim(${table.rejectionReason})) BETWEEN 5 AND 500)`),
+  check("specialist_personnel_photos_review_state_check", sql`(${table.status} = 'pending' AND ${table.reviewedBy} IS NULL AND ${table.reviewedAt} IS NULL AND ${table.rejectionReason} IS NULL) OR (${table.status} = 'approved' AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NULL AND (${table.reviewedBy} IS NOT NULL OR ${table.photoKind} = 'profile')) OR (${table.status} = 'rejected' AND ${table.reviewedBy} IS NOT NULL AND ${table.reviewedAt} IS NOT NULL AND ${table.rejectionReason} IS NOT NULL AND length(btrim(${table.rejectionReason})) BETWEEN 5 AND 500)`),
   uniqueIndex("idx_specialist_personnel_photos_file_id_unique").on(table.fileId),
   // Mission 9: one pending photo PER KIND (personal | profile).
   uniqueIndex("idx_specialist_personnel_photos_one_pending_kind")
@@ -2888,7 +2889,7 @@ export const reports = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     // What is being reported
     entityType: varchar("entity_type", { length: 50 }).notNull(),
-    // user, message, review, offer
+    // user, message, review, offer, specialist
     entityId: text("entity_id").notNull(),
     // The reported user (if reporting a user directly, or derived from entity)
     reportedUserId: text("reported_user_id").references(() => users.id, {

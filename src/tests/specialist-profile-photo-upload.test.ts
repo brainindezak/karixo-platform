@@ -1,10 +1,15 @@
-// ─── SPECIALIST PROFILE PHOTO UPLOAD + REVIEW CONTRACT ──────────────────────
-// Production 503 follow-up: 0126 staged specialist profile photos in the
-// private avatars lane without a matching stored_files INSERT policy, omitted
-// column grants for the new trust fields/photo_kind, and left the approval
-// promotion/visibility path incomplete. These checks pin the 0145 migration,
-// adoption mirror, file authorization branch, review-only promotion path, and
-// gateway-safe client upload errors. No database is required by this suite.
+// ─── SPECIALIST PROFILE PHOTO UPLOAD CONTRACT ───────────────────────────────
+// Profile photos publish IMMEDIATELY for specialists, exactly like client
+// avatars (public upload -> PATCH avatarUrl; personnel-photo 'profile'
+// kind auto-approves + promotes in one transaction). The admin-review
+// condition was removed end to end: upload-route staging, both profile
+// PATCH rejections, direct-upload private staging, and the 0113/0145 DB
+// publication guards (dropped by 0147; reports gain the 'specialist'
+// entity type in 0146). The private identity portrait ('personal') keeps
+// its pending-review path. The 0145 migration checks below pin the
+// historical schema/grant contract those migrations introduced; later
+// migrations supersede the runtime guards, not the historical files.
+// No database is required by this suite.
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -48,8 +53,15 @@ test("migration 0145 is journaled and binds profile-photo helpers to approved ac
   assert.ok(entry, "0145 migration is listed in drizzle/meta/_journal.json");
   assert.equal(entry.idx, 135);
   assert.equal(entry.when, 1799064006000);
-  assert.equal(journal.entries.at(-1)?.tag, "0145_specialist_profile_photo_upload_and_review");
-  assert.ok(entry.when > (journal.entries.at(-2)?.when ?? 0));
+  const entryIndex = journal.entries.findIndex((item) => item.tag === "0145_specialist_profile_photo_upload_and_review");
+  assert.ok(entry.when > (journal.entries[entryIndex - 1]?.when ?? 0), "0145 is newer than its predecessor");
+  assert.equal(journal.entries.at(-1)?.tag, "0147_specialist_avatar_immediate_publication");
+  assert.equal(journal.entries.at(-1)?.idx, 137);
+  assert.equal(journal.entries.at(-2)?.tag, "0146_reports_specialist_entity");
+  assert.equal(journal.entries.at(-2)?.idx, 136);
+  assert.ok((journal.entries.at(-1)?.when ?? 0) > entry.when, "0147 supersedes the 0145 publication guards");
+  assert.ok(existsSync(join(process.cwd(), "drizzle/0146_reports_specialist_entity.sql")));
+  assert.ok(existsSync(join(process.cwd(), "drizzle/0147_specialist_avatar_immediate_publication.sql")));
   assert.ok(existsSync(join(process.cwd(), "drizzle/0145_specialist_profile_photo_upload_and_review.sql")));
 
   const migration = read("drizzle/0145_specialist_profile_photo_upload_and_review.sql");
@@ -333,7 +345,7 @@ test("stored-file authorization serves private specialist profile photos only to
     "public media early-return remains intact before the private branch");
 });
 
-test("only admin verify staff can promote the exact reviewed profile photo after approval", () => {
+test("admin verify staff still gate identity-portrait review; profile photos publish immediately", () => {
   const route = read("src/app/api/admin/specialists/[id]/personnel-photo/[photoId]/review/route.ts");
   expectAll(route, [
     [/withStaffAccess\(req, "admin\.specialists\.verify"/, "review route is permission-gated"],
@@ -348,21 +360,42 @@ test("only admin verify staff can promote the exact reviewed profile photo after
 
   const uploadRoute = read("src/app/api/files/upload/route.ts");
   expectAll(uploadRoute, [
-    [/specialistProfilePhotoStaging =\s*auth\.callerUser\.user\.role === "specialist" &&\s*bucketForFolder\(folder\) === "avatars" &&\s*\["avatar", "avatars", "profile"\]\.includes\(folder\)/, "specialist avatar uploads are staged as private profile-photo candidates"],
-    [/privateObject = isPrivateFolder\(folder\) \|\| specialistProfilePhotoStaging/, "staging forces private visibility"],
+    [/folder !== "avatar" && folder !== "avatars" && folder !== "profile"/, "avatar folders are exempt from the specialist service-ready upload gate"],
     [/Stored file registration unconfirmed/, "registration failure remains a distinct 503 path"],
+  ]);
+  expectNone(uploadRoute, [
+    [/specialistProfilePhotoStaging/, "no private staging lane remains for specialist avatars"],
+    [/error: "PHOTO_REVIEW_REQUIRED"/, "the upload route never demands photo review"],
   ]);
   assert.match(uploadRoute, /export async function POST/);
   assert.doesNotMatch(uploadRoute, /export async function (?:GET|HEAD|PUT|PATCH|DELETE)/,
     "upload route exports POST only (diagnostic GET/HEAD yields Next.js 405)");
 
+  const directRoute = read("src/app/api/files/direct/route.ts");
+  assert.doesNotMatch(directRoute, /intent\.folder === 'avatars' && user\.role === 'specialist'/,
+    "direct-upload completion does not stage specialist avatars privately");
+  assert.match(directRoute, /bucket === 'attachments' \? 'private' : 'public'/,
+    "direct uploads publish avatars publicly for every role");
+
   const usersProfile = read("src/app/api/users/profile/route.ts");
-  expectAll(usersProfile, [
-    [/else if \(auth\.callerUser\.user\.role === "specialist"\) \{\s*return NextResponse\.json\(\{\s*error: "PHOTO_REVIEW_REQUIRED"/, "users/profile rejects direct specialist avatar publishing"],
-  ]);
+  assert.doesNotMatch(usersProfile, /error: "PHOTO_REVIEW_REQUIRED"/,
+    "users/profile publishes specialist avatars immediately (no review rejection)");
+  assert.match(usersProfile, /isSafeAvatarUrl\(input\.avatarUrl\)/,
+    "avatar values still pass the shared safety rule");
+
   const specialistsMe = read("src/app/api/specialists/me/route.ts");
-  expectAll(specialistsMe, [
-    [/if \(body\.avatarUrl !== undefined && body\.avatarUrl !== null\) \{[\s\S]*?error: "PHOTO_REVIEW_REQUIRED"/, "specialists/me rejects direct specialist avatar publishing"],
+  assert.doesNotMatch(specialistsMe, /error: "PHOTO_REVIEW_REQUIRED"/,
+    "specialists/me publishes specialist avatars immediately (no review rejection)");
+  assert.match(specialistsMe, /storedFileIdFromAccessPath\(body\.avatarUrl\)/,
+    "specialists/me validates avatar URLs with the shared rule");
+
+  const personnel = read("src/app/api/specialists/me/personnel-photo/route.ts");
+  expectAll(personnel, [
+    [/const isProfile = photoKind === "profile"/, "endpoint distinguishes the profile kind"],
+    [/status: isProfile \? "approved" : "pending"/, "profile-kind photos are approved immediately at insert"],
+    [/tx\.update\(users\)\.set\(\{ avatarUrl: accessUrlForFile\(file\.id\)/, "profile-kind submission promotes users.avatarUrl in the same transaction"],
+    [/if \(photoKind === "personal"\) \{[\s\S]*?SERVICE_CONFIGURATION_REQUIRED/, "the service-ready gate remains for identity portraits only"],
+    [/if \(pending && photoKind === "personal"\)/, "the pending-review block applies to identity portraits only"],
   ]);
 });
 
@@ -430,10 +463,10 @@ test("every browser upload path parses responses defensively and never surfaces 
   expectAll(profilePage, [
     [/import \{ processImage, uploadImageDetailed, type ProcessedImage \} from "@\/core\/utils\/image";/, "profile page uses detailed image upload"],
     [/import \{ friendlyUploadFailure \} from "@\/core\/utils\/upload-error";/, "profile page imports friendly failures"],
-    [/uploadImageDetailed\(processed\.blob, "avatar", authHeaders\)/, "specialist avatar upload uses the private staging folder"],
-    [/body: JSON\.stringify\(\{ fileUrl: staged\.url, photoKind: "profile" \}\)/, "specialist avatar is submitted as a profile review photo"],
-    [/if \(res\.ok && data\?\.success\)/, "personnel-photo registration success is explicit"],
-    [/friendlyUploadFailure\(res\.status, data\?\.message\)/, "personnel-photo registration errors are Persian"],
+    [/uploadImageDetailed\(processed\.blob, "avatars", authHeaders\)/, "specialist avatar uses the public avatars lane like clients"],
+    [/body: JSON\.stringify\(\{ avatarUrl: url \}\)/, "avatarUrl is PATCHed immediately after the public upload"],
+    [/fetch\("\/api\/users\/profile"/, "avatar is saved through the shared profile endpoint"],
+    [/ذخیره تصویر انجام نشد؛ لطفاً دوباره تلاش کنید/, "avatar save failures carry a Persian fallback"],
     [/const data = await res\.json\(\)\.catch\(\(\) => null\) as \{ success\?: boolean; message\?: string \} \| null;/, "avatar save/remove parse defensively"],
     [/if \(res\.ok && data\?\.success === true\)/, "avatar save/remove require explicit success"],
     [/const data = await res\.json\(\)\.catch\(\(\) => null\) as \{[\s\S]*?data\?: \{ firstName\?: string; lastName\?: string; email\?: string \};/, "profile save parses defensively"],
@@ -444,16 +477,18 @@ test("every browser upload path parses responses defensively and never surfaces 
   assert.ok(profileUploadStart >= 0 && profileUploadEnd > profileUploadStart);
   assert.doesNotMatch(profilePage.slice(profileUploadStart, profileUploadEnd), /res\.json\(\);/,
     "profile avatar upload path never uses unguarded res.json()");
+  assert.doesNotMatch(profilePage, /photoKind: "profile"/,
+    "shared profile page never submits review-queue photos");
 
   const specialistProfile = read("src/app/specialist/profile/page.tsx");
   expectAll(specialistProfile, [
     [/import \{ processImage, uploadImageDetailed \} from "@\/core\/utils\/image";/, "specialist profile uses detailed upload"],
     [/import \{ friendlyUploadFailure \} from "@\/core\/utils\/upload-error";/, "specialist profile imports friendly failures"],
-    [/const staged = await uploadImageDetailed\(processed\.blob, "avatar", authHeaders\);/, "specialist profile stages privately in avatar folder"],
-    [/body: JSON\.stringify\(\{ fileUrl: staged\.url, photoKind: "profile" \}\)/, "specialist profile submits pending profile review"],
-    [/const data = await res\.json\(\)\.catch\(\(\) => null\) as \{ success\?: boolean; message\?: string \} \| null;/, "specialist profile parses registration defensively"],
-    [/if \(res\.ok && data\?\.success\)/, "specialist profile requires explicit success"],
-    [/friendlyUploadFailure\(res\.status, data\?\.message\)/, "specialist profile registration errors are Persian"],
+    [/uploadImageDetailed\(processed\.blob, "avatars", authHeaders\)/, "specialist profile uploads to the public avatars lane"],
+    [/body: JSON\.stringify\(\{ avatarUrl: url \}\)/, "specialist profile PATCHes avatarUrl immediately"],
+    [/const data = await res\.json\(\)\.catch\(\(\) => null\) as \{ success\?: boolean; message\?: string \} \| null;/, "specialist profile parses the avatar save defensively"],
+    [/if \(res\.ok && data\?\.success === true\)/, "specialist profile requires explicit success"],
+    [/friendlyUploadFailure\(res\.status, data\?\.message\)/, "specialist profile avatar errors are Persian"],
   ]);
   assert.doesNotMatch(specialistProfile, /uploadImage\(/, "specialist profile never bypasses detailed upload parsing");
   const specialistUploadStart = specialistProfile.indexOf("const handleAvatarChange = async");
@@ -461,6 +496,10 @@ test("every browser upload path parses responses defensively and never surfaces 
   assert.ok(specialistUploadStart >= 0 && specialistUploadEnd > specialistUploadStart);
   assert.doesNotMatch(specialistProfile.slice(specialistUploadStart, specialistUploadEnd), /res\.json\(\);/,
     "specialist avatar upload path never uses unguarded res.json()");
+  assert.doesNotMatch(specialistProfile, /photoKind: "profile"/,
+    "specialist profile page never submits review-queue photos");
+  assert.doesNotMatch(specialistProfile, /avatarPending/,
+    "no pending-review avatar state remains on the specialist profile page");
 
   const chat = read("src/app/chat/page.tsx");
   expectAll(chat, [
@@ -517,4 +556,47 @@ test("every browser upload path parses responses defensively and never surfaces 
   ]);
   assert.doesNotMatch(trustPage, /photoKind: "profile"/,
     "profile photo submission lives on /specialist/profile and /profile, not the identity page");
+});
+
+// ─── Migrations 0146 (reports) + 0147 (immediate avatar publication) ────────
+
+test("migration 0146 lets customers report specialist profiles (entity_type specialist)", () => {
+  const migration = read("drizzle/0146_reports_specialist_entity.sql");
+  expectAll(migration, [
+    [/DROP POLICY IF EXISTS karixo_reports_runtime_insert ON public\.reports/, "runtime insert policy is replaced"],
+    [/entity_type IN \('user','message','review','offer','specialist'\)/, "runtime insert accepts the specialist entity type"],
+    [/DROP POLICY IF EXISTS karixo_reports_backend_insert ON public\.reports/, "backend insert policy is replaced"],
+    [/entity_type IN \(''user'',''message'',''review'',''offer'',''specialist''\)/, "backend insert mirror accepts the specialist entity type"],
+    [/status::text='pending' AND reviewed_by IS NULL AND review_note IS NULL AND reviewed_at IS NULL/, "new reports still start pending and unreviewed"],
+  ]);
+  assert.doesNotMatch(migration, /CREATE POLICY karixo_reports_runtime_(?:select|update)/,
+    "0146 does not widen report read/update policies");
+});
+
+test("migration 0147 drops the avatar publication guards and opens immediate profile inserts", () => {
+  const migration = read("drizzle/0147_specialist_avatar_immediate_publication.sql");
+  expectAll(migration, [
+    [/DROP POLICY IF EXISTS karixo_specialist_avatar_public_insert_guard ON public\.stored_files/, "runtime public-insert guard dropped"],
+    [/DROP POLICY IF EXISTS karixo_specialist_avatar_public_select_guard ON public\.stored_files/, "runtime public-select guard dropped"],
+    [/DROP POLICY IF EXISTS karixo_specialist_avatar_backend_public_insert_guard ON public\.stored_files/, "backend public-insert guard dropped"],
+    [/DROP POLICY IF EXISTS karixo_specialist_avatar_backend_public_select_guard ON public\.stored_files/, "backend public-select guard dropped"],
+    [/photo_kind='profile' AND status='approved' AND reviewed_at IS NOT NULL/, "profile-kind inserts are approved immediately (runtime)"],
+    [/photo_kind='personal' AND status='pending' AND reviewed_at IS NULL/, "personal-kind inserts stay pending for review (runtime)"],
+    [/f\.visibility IN \('private','public'\)/, "profile files may be private-staged or already public"],
+    // The 0128 write-guard trigger and the 0121 review-state CHECK were the
+    // other two layers still demanding pending+private+reviewer for every
+    // insert; 0147 replaces both with per-kind semantics (a live disposable
+    // run proved the route otherwise 503s with ERRCODE 42501 / 23514).
+    [/CREATE OR REPLACE FUNCTION public\.karixo_specialist_personnel_photo_write_guard\(\)/, "write-guard trigger replaced with per-kind rules"],
+    [/NEW\.photo_kind='profile' AND \(NEW\.status<>'approved' OR NEW\.reviewed_at IS NULL\)/, "guard requires approved+reviewed_at for profile inserts"],
+    [/DROP CONSTRAINT IF EXISTS specialist_personnel_photos_review_state_check/, "review-state CHECK recreated for self-approved profile rows"],
+    [/status='approved' AND reviewed_at IS NOT NULL AND rejection_reason IS NULL AND \(reviewed_by IS NOT NULL OR photo_kind='profile'\)/, "CHECK allows reviewed_by NULL only for profile approvals"],
+  ]);
+  assert.equal(
+    (migration.match(/karixo_rls_specialist_onboarding_service_ready/g) ?? []).length,
+    3,
+    "the service-ready requirement remains only on the personal branches (runtime + backend policies + write guard)",
+  );
+  assert.doesNotMatch(migration, /TO\s+(?:PUBLIC|authenticated)\b/i,
+    "0147 never creates a policy for browser/public roles");
 });

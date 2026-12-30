@@ -19,6 +19,7 @@ import { requireCapability } from "../../_lib/capability";
 import { refreshProfileCompletionScore } from "@/core/specialist/profileCompletion-db";
 import { recomputeProfessionalTrustForOwner } from "@/core/trust/professionalTrust";
 import { safeServiceErrorCode } from "@/core/observability/error-code";
+import { storedFileIdFromAccessPath } from "../../_lib/files";
 
 // ─── KARIXO SPECIALIST PROFILE API ─────────────────────────────────────────
 // GET  /api/specialists/me  → full professional profile (own data only)
@@ -156,6 +157,9 @@ export async function PATCH(req: NextRequest) {
     }
     for (const field of ["minProjectPrice", "hourlyRate"] as const) {
       if (patch[field] !== undefined) {
+        // Explicit null clears the price (columns are nullable); Number(null)
+        // would silently persist 0.00 and show «۰ تومان» publicly.
+        if (patch[field] === null) { patch[field] = null; continue; }
         const value = Number(patch[field]);
         if (!Number.isFinite(value) || value < 0 || value > 1000000000) {
           return NextResponse.json(
@@ -278,21 +282,23 @@ export async function PATCH(req: NextRequest) {
     }
 
     // ── Avatar handling (users table) ─────────────────────────────────────
+    // The profile photo publishes immediately (client-avatar parity); the
+    // value must pass the same safety rule as /api/users/profile.
     let avatarChanged = false;
     let avatarValue: string | null | undefined;
-    if (body.avatarUrl !== undefined && body.avatarUrl !== null) {
-      // No reviewer-approved public-avatar promotion exists yet. Fail closed
-      // instead of publishing a newly-uploaded or externally-hosted photo.
-      return NextResponse.json({
-        error: "PHOTO_REVIEW_REQUIRED",
-        message: "انتشار یا تغییر تصویر پروفایل تا اتصال مسیر بازبینی انسانی مجاز نیست",
-      }, { status: 403 });
-    }
     if (body.avatarUrl !== undefined) {
-      // The only accepted mutation is removal; new/replacement photos remain
-      // private until a reviewer-approved promotion path is available.
-      avatarValue = null;
-      avatarChanged = true;
+      if (body.avatarUrl === null) {
+        avatarValue = null;
+        avatarChanged = true;
+      } else if (
+        typeof body.avatarUrl === "string" && body.avatarUrl.length <= 500 &&
+        (storedFileIdFromAccessPath(body.avatarUrl) || body.avatarUrl.startsWith("/mock-storage/") || body.avatarUrl.startsWith("https://"))
+      ) {
+        avatarValue = body.avatarUrl;
+        avatarChanged = true;
+      } else {
+        return NextResponse.json({ error: "VALIDATION_ERROR", message: "آدرس تصویر پروفایل نامعتبر است" }, { status: 400 });
+      }
     }
 
     patch.updatedAt = new Date();

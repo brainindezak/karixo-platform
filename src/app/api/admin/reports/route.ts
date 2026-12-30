@@ -17,10 +17,14 @@ export async function GET(req: NextRequest) {
   return runWithRlsUserIdentity({ kind: "user", subject: staff.ctx.user.id }, async () => {
   const url = new URL(req.url);
   const status = url.searchParams.get("status");
+  const entityType = url.searchParams.get("entityType");
 
   const conditions = [];
   if (status && status !== "all") {
     conditions.push(eq(reports.status, status as never));
+  }
+  if (entityType && entityType !== "all") {
+    conditions.push(eq(reports.entityType, entityType));
   }
 
   const { and } = await import("drizzle-orm");
@@ -31,6 +35,7 @@ export async function GET(req: NextRequest) {
       reporterId: reports.reporterId,
       reportedUserId: reports.reportedUserId,
       entityType: reports.entityType,
+      entityId: reports.entityId,
       category: reports.category,
       description: reports.description,
       status: reports.status,
@@ -64,6 +69,7 @@ export async function GET(req: NextRequest) {
         reporterName:
           `${r.reporterFirstName ?? ""} ${r.reporterLastName ?? ""}`.trim() || null,
         entityType: r.entityType,
+        entityId: r.entityId,
         reportedUserName,
         category: r.category,
         description: r.description,

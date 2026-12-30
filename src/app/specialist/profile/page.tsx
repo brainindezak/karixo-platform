@@ -23,6 +23,7 @@ import {
   Calendar,
   BadgeCheck,
   Upload,
+  Settings,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { AppPage } from "@/components/layout/AppPage";
@@ -124,24 +125,15 @@ export default function SpecialistProfilePage() {
   const [avatar, setAvatar] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
-  const [avatarPending, setAvatarPending] = useState(false);
-  const [avatarRejectionReason, setAvatarRejectionReason] = useState<string | null>(null);
   const [removeAvatarTarget, setRemoveAvatarTarget] = useState(false);
 
   // Form state.
   const [bio, setBio] = useState("");
-  const [experienceYears, setExperienceYears] = useState(0);
-  const [minProjectPrice, setMinProjectPrice] = useState("");
-  const [hourlyRate, setHourlyRate] = useState("");
-  const [isAvailable, setIsAvailable] = useState(true);
-  const [workDays, setWorkDays] = useState<string[]>(["saturday", "sunday", "monday", "tuesday", "wednesday", "thursday"]);
-  const [workStart, setWorkStart] = useState("09:00");
-  const [workEnd, setWorkEnd] = useState("18:00");
+  // Professional-profile fields only. Account settings (availability,
+  // work hours, pricing, travel range, private address) live on
+  // /specialist/settings; declared work history lives on /specialist/trust.
   const [provinceId, setProvinceId] = useState("");
   const [citySlug, setCitySlug] = useState("");
-  const [maxTravelDistance, setMaxTravelDistance] = useState(0);
-  const [address, setAddress] = useState("");
-  const [workHistory, setWorkHistory] = useState<Array<{ title: string; period: string; description: string }>>([]);
 
   // Portfolio state.
   const [portfolioTitle, setPortfolioTitle] = useState("");
@@ -154,34 +146,9 @@ export default function SpecialistProfilePage() {
   const [portfolioDeleteTarget, setPortfolioDeleteTarget] = useState<string | null>(null);
   const [trustSummary, setTrustSummary] = useState<{ score: number; tags: { key: string; labelFa: string }[] } | null>(null);
 
-  // The pending profile photo lives server-side (personnel-photo review
-  // queue), NOT in users.avatarUrl — the profile payload alone cannot show
-  // it. Reconcile from the photo endpoint on every profile load so a photo
-  // submitted in an earlier session still renders (with its pending badge
-  // or the rejection reason) instead of silently disappearing on reload.
-  const loadPersonnelPhotoState = useCallback(async (): Promise<string | null> => {
-    try {
-      const res = await fetch("/api/specialists/me/personnel-photo", { headers: authHeaders(), cache: "no-store" });
-      const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.success) return null;
-      const photo = body.data?.profile ?? null;
-      if (photo?.status === "pending") {
-        setAvatarPending(true);
-        setAvatarRejectionReason(null);
-        if (typeof photo.fileUrl === "string" && photo.fileUrl) setAvatarPreview(photo.fileUrl);
-      } else {
-        setAvatarPending(false);
-        setAvatarRejectionReason(photo?.status === "rejected" ? (photo.rejectionReason ?? null) : null);
-        // Approved photos are already promoted to users.avatarUrl (shown
-        // from `avatar`); a rejected/absent photo must not shadow it.
-        setAvatarPreview(null);
-      }
-      return typeof photo?.status === "string" ? photo.status : null;
-    } catch {
-      /* keep the current avatar state; the next profile load retries */
-      return null;
-    }
-  }, []);
+  // The profile photo publishes immediately to users.avatarUrl (client
+  // parity), so the profile payload alone is the source of truth — no
+  // personnel-photo reconciliation is needed on this page.
 
   const loadProfile = useCallback(() => {
     fetch("/api/specialists/me", { headers: authHeaders() })
@@ -192,23 +159,12 @@ export default function SpecialistProfilePage() {
         setProfile(p);
         setAvatar(p.avatarUrl);
         setBio(p.bio ?? "");
-        setExperienceYears(p.experienceYears);
-        setMinProjectPrice(p.minProjectPrice != null ? String(p.minProjectPrice) : "");
-        setHourlyRate(p.hourlyRate != null ? String(p.hourlyRate) : "");
-        setIsAvailable(p.isAvailable);
-        setWorkDays(p.workHours?.days ?? ["saturday", "sunday", "monday", "tuesday", "wednesday", "thursday"]);
-        setWorkStart(p.workHours?.start ?? "09:00");
-        setWorkEnd(p.workHours?.end ?? "18:00");
         setProvinceId(p.provinceId ?? "");
         setCitySlug(p.cityId ?? "");
-        setMaxTravelDistance(p.maxTravelDistance ?? 0);
-        setAddress(p.address ?? "");
-        setWorkHistory(p.workHistory);
-        void loadPersonnelPhotoState();
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
-  }, [loadPersonnelPhotoState]);
+  }, []);
 
   useEffect(() => {
     loadProfile();
@@ -235,9 +191,8 @@ export default function SpecialistProfilePage() {
     const file = e.target.files?.[0];
     if (!file) return;
     setAvatarUploading(true);
-    setAvatarRejectionReason(null);
     playClickTick();
-    let pendingKept = false;
+    let uploadedUrl: string | null = null;
     try {
       let processed: Awaited<ReturnType<typeof processImage>>;
       try {
@@ -247,42 +202,45 @@ export default function SpecialistProfilePage() {
         return;
       }
       setAvatarPreview(processed.url);
-      // Specialist photos publish only after trust-center review: stage the
-      // upload privately (folder "avatar") and submit it as a pending
-      // profile photo. Setting avatarUrl directly is rejected by design
-      // (PHOTO_REVIEW_REQUIRED) — the previous instant-save flow could
-      // never succeed for specialists.
-      const staged = await uploadImageDetailed(processed.blob, "avatar", authHeaders);
-      if (!staged.url) {
-        showToast("error", staged.message || "خطا در بارگذاری تصویر");
+      // Identical to the client avatar path: public upload, then PATCH
+      // avatarUrl. Specialist profile photos publish immediately — no
+      // staging folder, no admin-review condition, no onboarding gate.
+      const { url, message } = await uploadImageDetailed(processed.blob, "avatars", authHeaders);
+      if (!url) {
+        showToast("error", message || "خطا در بارگذاری تصویر");
         return;
       }
-      const res = await fetch("/api/specialists/me/personnel-photo", {
-        method: "POST",
+      const res = await fetch("/api/users/profile", {
+        method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        body: JSON.stringify({ fileUrl: staged.url, photoKind: "profile" }),
+        body: JSON.stringify({ avatarUrl: url }),
       });
       const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
-      if (res.ok && data?.success) {
-        pendingKept = true;
-        setAvatarPending(true);
+      if (res.ok && data?.success === true) {
+        uploadedUrl = url;
+        setAvatar(url);
+        setAvatarPreview(null);
         playSuccessChime();
-        showToast("success", "عکس پروفایل ثبت شد و پس از بررسی تیم کاریکسو نمایش داده می‌شود");
-        // Replace the local blob preview with the server-side pending photo
-        // so the preview survives a reload exactly as the server sees it.
-        await loadPersonnelPhotoState();
+        showToast("success", "تصویر پروفایل با موفقیت ذخیره شد");
+        try {
+          const stored = window.localStorage.getItem("karixo_user");
+          if (stored) {
+            const parsed = JSON.parse(stored);
+            parsed.avatarUrl = url;
+            window.localStorage.setItem("karixo_user", JSON.stringify(parsed));
+            broadcastAuthChange();
+          }
+        } catch {
+          /* non-fatal */
+        }
       } else {
         showToast("error", friendlyUploadFailure(res.status, data?.message));
-        // A refusal such as PHOTO_REVIEW_PENDING means an earlier photo is
-        // already queued — show that pending photo instead of nothing.
-        // Keep the finally-block from clearing the restored preview.
-        if ((await loadPersonnelPhotoState()) === "pending") pendingKept = true;
       }
     } catch {
       showToast("error", "ارتباط با سرور برقرار نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید");
     } finally {
       setAvatarUploading(false);
-      if (!pendingKept) setAvatarPreview(null);
+      if (!uploadedUrl) setAvatarPreview(null);
       e.target.value = "";
     }
   };
@@ -299,8 +257,6 @@ export default function SpecialistProfilePage() {
       if (res.ok && data?.success === true) {
         setAvatar(null);
         setAvatarPreview(null);
-        setAvatarPending(false);
-        setAvatarRejectionReason(null);
         setRemoveAvatarTarget(false);
         showToast("success", "تصویر پروفایل حذف شد");
         try {
@@ -407,22 +363,15 @@ export default function SpecialistProfilePage() {
       const res = await fetch("/api/specialists/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders() },
+        // Professional fields only — account settings are saved from
+        // /specialist/settings and declared experience from /specialist/trust.
+        // Empty picker state is sent as explicit nulls (never ""): ""
+        // is not a provinces/cities id and used to fail the FK check,
+        // rolling back the whole save — bio included.
         body: JSON.stringify({
           bio,
-          experienceYears,
-          minProjectPrice: minProjectPrice ? Number(minProjectPrice) : undefined,
-          hourlyRate: hourlyRate ? Number(hourlyRate) : undefined,
-          isAvailable,
-          workHours:
-            workDays.length > 0 ? { days: workDays, start: workStart, end: workEnd } : null,
-          workHistory,
-          // Empty picker state is sent as explicit nulls (never ""): ""
-          // is not a provinces/cities id and used to fail the FK check,
-          // rolling back the whole save — bio included.
           provinceId: provinceId || null,
           cityId: citySlug || null,
-          maxTravelDistance,
-          address,
         }),
       });
       const data = await res.json();
@@ -470,12 +419,20 @@ export default function SpecialistProfilePage() {
           backLabel="بازگشت به میز کار"
           title="پروفایل حرفه‌ای و رزومه متخصص"
           actions={
-            <Link href={`/specialists/${profile.id}`}>
-              <Button size="sm" variant="outline">
-                <BadgeCheck size={14} className="text-accent" />
-                نمای عمومی
-              </Button>
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link href="/specialist/settings">
+                <Button size="sm" variant="outline">
+                  <Settings size={14} className="text-accent" />
+                  تنظیمات حساب
+                </Button>
+              </Link>
+              <Link href={`/specialists/${profile.id}`}>
+                <Button size="sm" variant="outline">
+                  <BadgeCheck size={14} className="text-accent" />
+                  نمای عمومی
+                </Button>
+              </Link>
+            </div>
           }
         />
         {/* Profile Header */}
@@ -494,11 +451,6 @@ export default function SpecialistProfilePage() {
                   user?.firstName?.[0] || "م"
                 )}
               </div>
-              {avatarPending && (
-                <span className="absolute -bottom-5 right-0 whitespace-nowrap text-[10px] text-amber-300">
-                  در انتظار بررسی تیم کاریکسو
-                </span>
-              )}
               <label className="absolute bottom-0 left-0 w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white shadow-lg hover:bg-blue-500 transition-colors cursor-pointer border border-zinc-900">
                 {avatarUploading ? (
                   <span className="animate-spin inline-block text-xs">◌</span>
@@ -565,21 +517,16 @@ export default function SpecialistProfilePage() {
                 </Badge>
                 <span
                   className={`flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold border ${
-                    isAvailable
+                    profile.isAvailable
                       ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                       : "bg-zinc-950 text-zinc-500 border-zinc-800"
                   }`}
                 >
-                  <span className={`w-1.5 h-1.5 rounded-full ${isAvailable ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"}`} />
-                  {isAvailable ? "آماده دریافت پروژه جدید" : "غیرفعال (عدم پذیرش)"}
+                  <span className={`w-1.5 h-1.5 rounded-full ${profile.isAvailable ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"}`} />
+                  {profile.isAvailable ? "آماده دریافت پروژه جدید" : "غیرفعال (عدم پذیرش)"}
                 </span>
               </div>
 
-              {avatarRejectionReason && !avatarPending && (
-                <p className="mt-2 text-[11px] leading-relaxed text-red-300">
-                  عکس پروفایل ارسالی شما در بررسی تأیید نشد: {avatarRejectionReason} — با دوربین، عکس تازه‌ای ارسال کنید.
-                </p>
-              )}
             </div>
 
             <div className="flex flex-col gap-2">

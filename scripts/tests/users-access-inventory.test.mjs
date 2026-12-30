@@ -78,9 +78,15 @@ test("users Drizzle access-site snapshot stays reviewed", () => {
     // (explicit id/role/isActive/deletedAt/suspendedAt projections, no
     // wildcard, no public or pre-auth surface). It only serves files already
     // bound to a profile-kind personnel-photo row for that owner.
+    // The personnel-photo 'profile' kind now publishes immediately: its
+    // submission adds one authenticated-owner users UPDATE (WHERE id =
+    // caller, sets only avatarUrl/updatedAt, no wildcard) promoting the
+    // just-bound photo in the same transaction — the removed admin-review
+    // condition for profile pictures (migration 0147). Update 17 -> 18;
+    // no new public or pre-auth surface.
 
     from: 47, innerJoin: 16, leftJoin: 25, rightJoin: 0, fullJoin: 0,
-    insert: 2, update: 17, delete: 0,
+    insert: 2, update: 18, delete: 0,
   });
   assert.equal(inventory.drizzle.filter(entry => entry.category !== "test-only" && entry.operation === "delete").length, 0,
     "no production/service file may issue direct DELETE users");

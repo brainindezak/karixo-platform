@@ -949,6 +949,20 @@
       "when": 1799064006000,
       "tag": "0145_specialist_profile_photo_upload_and_review",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "7",
+      "when": 1799064007000,
+      "tag": "0146_reports_specialist_entity",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1799064008000,
+      "tag": "0147_specialist_avatar_immediate_publication",
+      "breakpoints": true
     }
   ]
 }
