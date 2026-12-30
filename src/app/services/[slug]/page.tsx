@@ -9,7 +9,9 @@ import { db } from "@/db";
 import { fetchCatalogTree, type CatalogCategory } from "@/db/catalog";
 import { pageMetadata, type PageSeoInput } from "@/services/seo/metadata";
 import { publicPages } from "@/services/seo/publicPages";
-import { PageSeo } from "@/components/seo/PageSeo";
+import { JsonLd, PageSeo } from "@/components/seo/PageSeo";
+import { itemListLd } from "@/services/seo/jsonLd";
+import { siteOrigin } from "@/services/seo/site";
 
 // This route includes request-nonce JSON-LD through PageSeo. Keep its HTML
 // request-rendered; only independent, public DB projections may be cached.
@@ -63,6 +65,14 @@ export default async function ServiceCategoryPage({
 
         <div className="max-w-6xl mx-auto px-4 sm:px-6 relative z-10">
           <PageSeo page={page} crumbs={crumbs} />
+          {allSpecialties.length > 0 && (
+            <JsonLd
+              data={itemListLd({
+                name: `خدمات ${category.name}`,
+                items: allSpecialties.map((sp) => ({ name: sp.name, url: `${siteOrigin}/service/${sp.slug}` })),
+              })}
+            />
+          )}
 
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
             <div className="flex items-center gap-4">

@@ -5,64 +5,7 @@ import { ChevronDown, HelpCircle, Search, ShieldCheck, CheckCircle2 } from "luci
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Input } from "@/components/ui/Input";
-
-interface FaqItem {
-  id: string;
-  category: "general" | "escrow" | "client" | "specialist" | "dispute";
-  q: string;
-  a: string;
-}
-
-const FAQ_ITEMS: FaqItem[] = [
-  {
-    id: "1",
-    category: "general",
-    q: "کاریکسو دقیقاً چگونه کار می‌کند؟",
-    a: "کاریکسو بازار خدمات است: کارفرما درخواست ثبت می‌کند، متخصص پیشنهاد می‌دهد، پس از توافق پرداخت از درگاه معتبر ثبت می‌شود و وضعیت مالی معامله تا تکمیل و تسویه در کاریکسو حسابداری می‌شود. کاریکسو بانک یا کیف پول بانکی کاربران نیست.",
-  },
-  {
-    id: "2",
-    category: "escrow",
-    q: "پرداخت محافظت‌شده چگونه کار می‌کند؟",
-    a: "پس از انتخاب متخصص، مبلغ از درگاه پرداخت معتبر به نام معامله ثبت می‌شود. کاریکسو ادعای مالکیت پول شما یا ارائه اسکرو قانونی ندارد؛ فقط وضعیت پرداخت، کارمزد و تسویه را ثبت و حسابرسی می‌کند. پس از تایید پایان کار، مبلغ خالص متخصص برای واریز به شبا واجد شرایط می‌شود. در صورت اختلاف، بازگشت وجه طبق سیاست قرارداد بررسی می‌شود.",
-  },
-  {
-    id: "3",
-    category: "specialist",
-    q: "چگونه می‌توانم به عنوان متخصص در کاریکسو ثبت‌نام و درآمد داشته باشم؟",
-    a: "در صفحه ثبت‌نام، گزینه «متخصص» را انتخاب کنید و پس از ورود، از بخش «احراز هویت» مدارک هویتی و سوابق خود را بارگذاری نمایید. پس از تایید توسط تیم پشتیبانی، می‌توانید متناسب با شرایط حساب و خدمت برای درخواست‌های واجد شرایط پیشنهاد ارسال کنید. شرایط تسویه در حساب متخصص نمایش داده می‌شود.",
-  },
-  {
-    id: "4",
-    category: "client",
-    q: "آیا ثبت سفارش برای کارفرمایان هزینه‌ای دارد؟",
-    a: "خیر، ثبت درخواست و مشاهده پروفایل حرفه‌ای متخصص رایگان است. پرداخت طبق سیاست همان خدمت (کامل، مرحله‌ای یا پس از اتمام) انجام می‌شود و مبلغ از سرور محاسبه می‌گردد.",
-  },
-  {
-    id: "5",
-    category: "client",
-    q: "اطلاعات تماس متخصص چه زمانی در دسترس قرار می‌گیرد؟",
-    a: "پروفایل حرفه‌ای متخصص (نام نمایشی، تخصص، امتیاز، نمونه‌کار) قبل از پرداخت قابل مشاهده است. شماره تلفن مستقیم فقط وقتی در گفتگو نمایش داده می‌شود که هم قرارداد و سیاست پرداخت آن خدمت اجازه آزادسازی بدهند و هم صاحب شماره، نمایش آن را در تنظیمات گفتگو فعال کرده باشد — پرداخت به‌تنهایی همیشه به معنی نمایش شماره نیست.",
-  },
-  {
-    id: "6",
-    category: "specialist",
-    q: "کمیسیون کاریکسو از پروژه‌ها چقدر است؟",
-    a: "کمیسیون پیش‌فرض پلتفرم ۱۰٪ از مبلغ پروژه است که از سهم متخصص کسر می‌شود و صرف زیرساخت بازار، پیگیری پرداخت و فرآیند داوری می‌گردد. این نرخ در فاکتور نهایی شفاف است.",
-  },
-  {
-    id: "7",
-    category: "dispute",
-    q: "در صورت نارضایتی از کیفیت کار یا بروز اختلاف چه اقدامی انجام می‌شود؟",
-    a: "اگر کار مطابق توافق نباشد، کارفرما می‌تواند اختلاف یا درخواست بازگشت وجه ثبت کند. تیم داوری مدارک را طبق سیاست قرارداد بررسی می‌کند. نتیجه به نفع هیچ طرفی از پیش تضمین نمی‌شود و تسویه تا تصمیم نهایی می‌تواند متوقف شود.",
-  },
-  {
-    id: "8",
-    category: "specialist",
-    q: "تسویه حساب متخصصان پس از پایان کار چقدر زمان می‌برد؟",
-    a: "پس از تایید کارفرما، مبلغ خالص متخصص به‌عنوان «تسویه‌شده» ثبت می‌شود. درخواست واریز به شبا طبق بررسی مالی پردازش می‌گردد. این عدد موجودی کیف پول بانکی داخل کاریکسو نیست.",
-  },
-];
+import { FAQ_ITEMS } from "./faqData";
 
 const CATEGORY_TABS = [
   { id: "all", label: "همه سوالات" },
@@ -160,6 +103,8 @@ export default function FAQPage() {
                   <button
                     type="button"
                     onClick={() => setOpenIndex(isOpen ? null : item.id)}
+                    aria-expanded={isOpen}
+                    aria-controls={`faq-answer-${item.id}`}
                     className="w-full flex items-center justify-between p-5 text-right transition-colors cursor-pointer"
                   >
                     <span className="font-bold text-xs sm:text-sm text-white leading-relaxed">{item.q}</span>
@@ -170,11 +115,16 @@ export default function FAQPage() {
                       }`}
                     />
                   </button>
-                  {isOpen && (
-                    <div className="px-5 pb-5 pt-0 text-xs sm:text-[13px] text-zinc-300 leading-7 animate-fade-in border-t border-zinc-800/60 mt-1 pt-3">
-                      {item.a}
+                  <div
+                    id={`faq-answer-${item.id}`}
+                    className={`grid transition-all duration-200 ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="px-5 pb-5 text-xs sm:text-[13px] text-zinc-300 leading-7 border-t border-zinc-800/60 mt-1 pt-3">
+                        {item.a}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               );
             })

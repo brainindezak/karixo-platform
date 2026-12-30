@@ -430,6 +430,20 @@ function exists(rel: string): boolean {
   check("llms.txt is public UTF-8 text", llms().headers.get("content-type") === "text/plain; charset=utf-8");
 }
 
+// ─── 19. SEO COMPLETENESS ROUND 2 ──────────────────────────────────────────
+{
+  const nextConfig = read("next.config.ts");
+  check("router staleTimes uses dynamic: 0 without the invalid static: 0", /staleTimes:\s*\{\s*dynamic:\s*0/.test(nextConfig) && !/static:\s*0/.test(nextConfig));
+  const faqLayout = read("src/app/faq/layout.tsx");
+  const faqPage = read("src/app/faq/page.tsx");
+  check("FAQPage schema is emitted from the shared FAQ data", faqLayout.includes("faqLd") && exists("src/app/faq/faqData.ts") && read("src/services/seo/jsonLd.ts").includes("export function faqLd"));
+  check("FAQ answers stay in the initial HTML (CSS-collapsed, aria-wired)", faqPage.includes("faq-answer-") && faqPage.includes("grid-rows-[0fr]") && faqPage.includes("aria-expanded"));
+  check("guide pages use dynamic per-article OG images", exists("src/app/guides/[slug]/opengraph-image.tsx") && read("src/app/guides/[slug]/page.tsx").includes("dynamicImage: true"));
+  check("services directory and category pages emit ItemList schema", read("src/app/services/page.tsx").includes("itemListLd") && read("src/app/services/[slug]/page.tsx").includes("itemListLd"));
+  const profilePage = read("src/app/specialists/[id]/page.tsx");
+  check("indexable profiles emit visible-review and bookable-service lists with place", profilePage.includes("reviewListLd") && profilePage.includes("bookableServiceListLd") && profilePage.includes("loaded.place"));
+}
+
 console.log(
   `\n${failed === 0 ? "🎉" : "⚠️"} SEO Surface: ${passed} passed, ${failed} failed\n`
 );

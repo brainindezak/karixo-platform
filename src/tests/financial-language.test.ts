@@ -18,6 +18,7 @@ const MARKETING_FILES = [
   "src/app/layout.tsx",
   "src/app/about/page.tsx",
   "src/app/faq/page.tsx",
+  "src/app/faq/faqData.ts",
   "src/app/faq/layout.tsx",
   "src/app/opengraph-image.tsx",
   "src/app/twitter-image.tsx",

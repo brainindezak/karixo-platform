@@ -181,6 +181,23 @@ export function reviewListLd(
  * profile to give crawlers a concrete internal-linking map of services
  * the specialist actually offers.
  */
+/**
+ * FAQPage for the /faq page. Items MUST be the exact Q&A rendered on the
+ * page (single shared data source), with answers present in the initial
+ * HTML (the accordion keeps them in the DOM, collapsed by CSS).
+ */
+export function faqLd(items: { q: string; a: string }[]): Json {
+  return {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: items.map((it) => ({
+      "@type": "Question",
+      name: it.q,
+      acceptedAnswer: { "@type": "Answer", text: it.a },
+    })),
+  };
+}
+
 export function bookableServiceListLd(
   services: { name: string; slug: string }[]
 ): Json {

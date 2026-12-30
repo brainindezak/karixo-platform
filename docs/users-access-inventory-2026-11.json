@@ -1,7 +1,7 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 986,
+    "typescriptFiles": 988,
     "drizzleAll": {
       "from": 70,
       "innerJoin": 20,
@@ -1809,7 +1809,7 @@
     {
       "kind": "drizzle",
       "file": "src/services/search/specialistProfile.ts",
-      "line": 117,
+      "line": 129,
       "operation": "leftJoin",
       "category": "application-service-review",
       "function": "loadPublicSpecialistProfile",
