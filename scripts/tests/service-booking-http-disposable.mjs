@@ -1569,8 +1569,10 @@ try {
   assert.ok(Array.isArray(onboardingQualsPayload.data.services),
     'the identity page competency section receives its service list during onboarding');
 
-  // Profile-photo staging: a completed specialist stages folder=avatar
-  // privately, then binds it as a pending profile-kind personnel photo.
+  // Profile photos publish immediately for specialists, exactly like
+  // clients: folder=avatar uploads PUBLICLY (no review staging), PATCH
+  // avatarUrl persists it, and the personnel-photo 'profile' kind
+  // auto-approves + promotes users.avatarUrl in one request.
   const avatarForm = new FormData();
   avatarForm.append('folder', 'avatar');
   avatarForm.append('file', new Blob([personnelPhotoBytes], { type: 'image/jpeg' }), 'avatar.jpg');
@@ -1581,21 +1583,30 @@ try {
   });
   const avatarPayload = await avatarResponse.json().catch(() => null);
   assert.equal(avatarResponse.status, 200,
-    `completed specialist can stage a private avatar upload: ${JSON.stringify({ status: avatarResponse.status, payload: avatarPayload })}\n${logs}`);
-  assert.equal(avatarPayload.data.private, true);
+    `completed specialist avatar upload succeeds: ${JSON.stringify({ status: avatarResponse.status, payload: avatarPayload })}\n${logs}`);
+  assert.equal(avatarPayload.data.private, false, 'specialist avatar uploads are public, not review-staged');
   assert.equal(avatarPayload.data.bucket, 'avatars');
-  assert.match(avatarPayload.data.url, /^\/api\/files\/[0-9a-f-]{36}$/i);
+  assert.ok(typeof avatarPayload.data.url === 'string' && avatarPayload.data.url.length > 0);
+  const avatarPatchResponse = await request('/api/users/profile', sessionF.token, {
+    method: 'PATCH', body: JSON.stringify({ avatarUrl: avatarPayload.data.url }),
+  });
+  const avatarPatchPayload = await avatarPatchResponse.json().catch(() => null);
+  assert.equal(avatarPatchResponse.status, 200,
+    `specialist can publish avatarUrl immediately: ${JSON.stringify({ status: avatarPatchResponse.status, payload: avatarPatchPayload })}\n${logs}`);
+  assert.equal(avatarPatchPayload.success, true);
+  assert.equal((await admin.query('SELECT avatar_url FROM users WHERE id=$1', [userF])).rows[0].avatar_url,
+    avatarPayload.data.url, 'users.avatarUrl persists the published specialist photo');
   const avatarPhotoResponse = await request('/api/specialists/me/personnel-photo', sessionF.token, {
     method: 'POST', body: JSON.stringify({ fileUrl: avatarPayload.data.url, photoKind: 'profile' }),
   });
   const avatarPhotoPayload = await avatarPhotoResponse.json().catch(() => null);
   assert.equal(avatarPhotoResponse.status, 201,
-    `staged avatar binds as a pending profile photo: ${JSON.stringify({ status: avatarPhotoResponse.status, payload: avatarPhotoPayload })}\n${logs}`);
-  assert.equal(avatarPhotoPayload.data.status, 'pending');
+    `profile-kind photo binds approved immediately: ${JSON.stringify({ status: avatarPhotoResponse.status, payload: avatarPhotoPayload })}\n${logs}`);
+  assert.equal(avatarPhotoPayload.data.status, 'approved');
   assert.equal(avatarPhotoPayload.data.fileUrl, avatarPayload.data.url);
 
-  // A non-specialist can never use the avatars bucket staging path, and the
-  // refusal always carries a Persian message the client can surface.
+  // Clients use the same public avatars lane (folder=avatar is an ordinary
+  // public avatar folder for every role now).
   const clientAvatarForm = new FormData();
   clientAvatarForm.append('folder', 'avatar');
   clientAvatarForm.append('file', new Blob([personnelPhotoBytes], { type: 'image/jpeg' }), 'avatar.jpg');
@@ -1605,11 +1616,10 @@ try {
     body: clientAvatarForm,
   });
   const clientAvatarPayload = await clientAvatarResponse.json().catch(() => null);
-  assert.equal(clientAvatarResponse.status, 403,
-    `client avatar staging is refused: ${JSON.stringify({ status: clientAvatarResponse.status, payload: clientAvatarPayload })}\n${logs}`);
-  assert.equal(clientAvatarPayload.error, 'PHOTO_REVIEW_REQUIRED');
-  assert.ok(typeof clientAvatarPayload.message === 'string' && clientAvatarPayload.message.length > 0,
-    'avatar staging refusal carries a user-facing Persian message');
+  assert.equal(clientAvatarResponse.status, 200,
+    `client avatar upload succeeds publicly: ${JSON.stringify({ status: clientAvatarResponse.status, payload: clientAvatarPayload })}\n${logs}`);
+  assert.equal(clientAvatarPayload.data.private, false);
+  assert.equal(clientAvatarPayload.data.bucket, 'avatars');
 
   const trustResponse = await request('/api/specialists/me/trust', sessionF.token);
   const trustPayload = await trustResponse.json();

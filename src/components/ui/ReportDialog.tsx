@@ -4,9 +4,10 @@ import { useState } from "react";
 import { Flag, X, Send, CheckCircle2, AlertCircle } from "lucide-react";
 import { Button } from "./Button";
 import { showToast } from "./Toast";
+import { authHeaders } from "@/components/auth/session";
 
 interface ReportDialogProps {
-  entityType: "user" | "message" | "review" | "offer";
+  entityType: "user" | "message" | "review" | "offer" | "specialist";
   entityId: string;
   entityName?: string;
   trigger?: React.ReactNode;
@@ -38,7 +39,7 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
     try {
       const res = await fetch("/api/reports", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({
           entityType,
           entityId,
@@ -76,6 +77,8 @@ export function ReportDialog({ entityType, entityId, entityName, trigger }: Repo
       ? "پیام"
       : entityType === "review"
       ? "نظر"
+      : entityType === "specialist"
+      ? "تخلف متخصص"
       : "پیشنهاد";
 
   return (

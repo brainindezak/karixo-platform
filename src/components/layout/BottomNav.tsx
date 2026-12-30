@@ -14,6 +14,7 @@ import {
   Briefcase,
   LifeBuoy,
   Mail,
+  Settings,
 } from "lucide-react";
 import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { useChatUnread } from "@/core/hooks/queries/chat";
@@ -50,6 +51,7 @@ function getNavItems(role: Role): NavItem[] {
         { href: "/specialist/offers", icon: <Briefcase size={20} />, label: "پیشنهادها" },
         { href: "/chat", icon: <MessageSquare size={20} />, label: "پیام‌ها", badgeKey: "chat" },
         { href: "/specialist/profile", icon: <User size={20} />, label: "پروفایل" },
+        { href: "/specialist/settings", icon: <Settings size={20} />, label: "تنظیمات" },
       ];
 
     case "moderator":

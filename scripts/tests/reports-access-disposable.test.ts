@@ -7,6 +7,103 @@ import { NextRequest } from "next/server";
 const socket = process.env.KARIXO_DISPOSABLE_TEST_SOCKET;
 const database = "karixo_report_access_suite";
 
+// DEFINED FIRST on purpose: the access-matrix test below end()s the
+// shared src/db pool in its finally, so this test must run (and clean
+// up its env) before it. See the finally block.
+// ─── Specialist violation reports (customer -> admin queue) ─────────────────
+
+test("customers can report a specialist profile; duplicates, self-reports and unknown targets are refused", { skip: !socket, timeout: 20_000 }, async () => {
+  assert.ok(socket && /^\/tmp\/karixo-pg\.[A-Za-z0-9]+\/sock$/.test(socket));
+  assert.equal(process.env.DATABASE_URL, undefined);
+
+  process.env.DATABASE_URL = `postgresql://karixo_test@localhost/${database}?host=${encodeURIComponent(socket)}`;
+  process.env.DATABASE_SSL = "false";
+
+  const [{ db, pool }, schema, sessions, reportsPOST, reportList] = await Promise.all([
+    import("../../src/db"),
+    import("../../src/db/schema"),
+    import("../../src/app/api/_lib/session-manager"),
+    import("../../src/app/api/reports/route"),
+    import("../../src/app/api/admin/reports/route"),
+  ]);
+  const ids = {
+    client: `report_client_${randomUUID()}`,
+    specialist: `report_specialist_${randomUUID()}`,
+    admin: `report_admin2_${randomUUID()}`,
+  };
+  const specialistProfileId = `report_profile_${randomUUID()}`;
+  const phone = (n: number) => `+3706${String(Date.now()).slice(-7)}${n}`;
+
+  try {
+    await db.insert(schema.users).values([
+      { id: ids.client, phone: phone(1), role: "client", firstName: "Customer", lastName: "Fixture" },
+      { id: ids.specialist, phone: phone(2), role: "specialist", firstName: "Bad", lastName: "Actor" },
+      { id: ids.admin, phone: phone(3), role: "admin", firstName: "Admin", lastName: "Fixture" },
+    ]);
+    await db.insert(schema.specialistProfiles).values({ id: specialistProfileId, userId: ids.specialist });
+
+    const tokens = new Map<string, string>();
+    for (const userId of Object.values(ids)) tokens.set(userId, (await sessions.createSession({ userId })).token);
+    const post = (userId: string, body: unknown) => reportsPOST.POST(new NextRequest("https://fixture.invalid/api/reports", {
+      method: "POST",
+      headers: { cookie: `karixo_session=${tokens.get(userId)}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }));
+
+    // Happy path: customer reports the specialist profile.
+    const created = await post(ids.client, {
+      entityType: "specialist",
+      entityId: specialistProfileId,
+      category: "fraud",
+      description: "demanded prepayment then disappeared",
+    });
+    const createdBody = await created.json();
+    assert.equal(created.status, 200, JSON.stringify(createdBody));
+    assert.equal(createdBody.success, true);
+    assert.equal(createdBody.data.status, "pending");
+    const { rows: [row] } = await pool.query(
+      "SELECT entity_type, reported_user_id, category FROM reports WHERE id=$1",
+      [createdBody.data.id],
+    );
+    assert.deepEqual(row, { entity_type: "specialist", reported_user_id: ids.specialist, category: "fraud" });
+
+    // One report per customer per specialist (unique index -> 409).
+    const duplicate = await post(ids.client, { entityType: "specialist", entityId: specialistProfileId, category: "spam" });
+    assert.equal(duplicate.status, 409);
+
+    // Unknown specialist profile -> 404; self-report -> 403; junk type -> 400.
+    const unknown = await post(ids.client, { entityType: "specialist", entityId: randomUUID(), category: "fraud" });
+    assert.equal(unknown.status, 404);
+    const selfReport = await post(ids.specialist, { entityType: "specialist", entityId: specialistProfileId, category: "fraud" });
+    assert.equal(selfReport.status, 403);
+    const junk = await post(ids.client, { entityType: "alien", entityId: specialistProfileId, category: "fraud" });
+    assert.equal(junk.status, 400);
+
+    // The admin queue can filter to specialist reports and sees the entity id.
+    const adminList = await reportList.GET(new NextRequest(
+      "https://fixture.invalid/api/admin/reports?entityType=specialist",
+      { headers: { cookie: `karixo_session=${tokens.get(ids.admin)}` } },
+    ));
+    assert.equal(adminList.status, 200);
+    const adminBody = await adminList.json();
+    const mine = adminBody.data.find((r: { id: string }) => r.id === createdBody.data.id);
+    assert.ok(mine, "specialist report appears in the filtered admin queue");
+    assert.equal(mine.entityType, "specialist");
+    assert.equal(mine.entityId, specialistProfileId);
+  } finally {
+    const { eq, inArray } = await import("drizzle-orm");
+    await db.delete(schema.reports).where(eq(schema.reports.reporterId, ids.client)).catch(() => {});
+    await db.delete(schema.sessions).where(inArray(schema.sessions.userId, Object.values(ids))).catch(() => {});
+    await db.delete(schema.specialistProfiles).where(eq(schema.specialistProfiles.userId, ids.specialist)).catch(() => {});
+    await db.delete(schema.users).where(inArray(schema.users.id, Object.values(ids))).catch(() => {});
+    // No pool.end() here: this test runs first and the access-matrix test
+    // below ends the shared pool in its own finally.
+    delete process.env.DATABASE_URL;
+  }
+});
+
+
+
 test("report APIs enforce cross-role access and disclose PII only on authorized detail", { skip: !socket, timeout: 20_000 }, async () => {
   assert.ok(socket && /^\/tmp\/karixo-pg\.[A-Za-z0-9]+\/sock$/.test(socket));
   assert.equal(realpathSync(socket), socket);

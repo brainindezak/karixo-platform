@@ -155,12 +155,10 @@ export async function PATCH(req: NextRequest) {
   }
   if (input.avatarUrl !== undefined) {
     if (input.avatarUrl === null) patch.avatarUrl = null;
-    else if (auth.callerUser.user.role === "specialist") {
-      return NextResponse.json({
-        error: "PHOTO_REVIEW_REQUIRED",
-        message: "تصویر پروفایل متخصص فقط پس از تایید از مرکز اعتماد منتشر می‌شود",
-      }, { status: 403 });
-    } else if (typeof input.avatarUrl === "string" && input.avatarUrl.length <= MAX_AVATAR && isSafeAvatarUrl(input.avatarUrl)) patch.avatarUrl = input.avatarUrl;
+    // Specialists publish their profile photo immediately, exactly like
+    // clients (the former PHOTO_REVIEW_REQUIRED rejection is removed; the
+    // DB publication guards were dropped in migration 0147).
+    else if (typeof input.avatarUrl === "string" && input.avatarUrl.length <= MAX_AVATAR && isSafeAvatarUrl(input.avatarUrl)) patch.avatarUrl = input.avatarUrl;
     else return validationError("آدرس تصویر پروفایل نامعتبر است");
   }
 

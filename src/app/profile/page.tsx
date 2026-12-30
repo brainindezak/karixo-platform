@@ -78,20 +78,6 @@ export default function ProfilePage() {
         setAvatar(data.avatarUrl ?? null);
         setNamesLocked(data.namesLocked === true);
         setLocationLoaded(true);
-        // A specialist's pending profile photo lives in the review queue,
-        // not in avatarUrl — restore its preview so an upload from an
-        // earlier session does not look lost after a reload. Non-specialist
-        // accounts get a harmless 403 here and keep their current state.
-        void fetch("/api/specialists/me/personnel-photo", { headers: authHeaders(), cache: "no-store" })
-          .then((r) => r.json())
-          .then((body) => {
-            if (cancelled) return;
-            const photo = body?.data?.profile;
-            if (photo?.status === "pending" && typeof photo.fileUrl === "string" && photo.fileUrl) {
-              setAvatarPreview(photo.fileUrl);
-            }
-          })
-          .catch(() => undefined);
       } catch {
         // Keep the session snapshot usable; location fields stay omitted on save.
       }
@@ -124,30 +110,9 @@ export default function ProfilePage() {
         showToast("error", cause instanceof Error && cause.message ? cause.message : "فایل تصویر معتبر نیست");
         return;
       }
-      if (role === "specialist") {
-        // Specialist photos publish only after trust-center review: stage
-        // the upload privately (folder "avatar") and submit it as a pending
-        // profile photo instead of trying to set avatarUrl directly (the
-        // API rejects that with PHOTO_REVIEW_REQUIRED by design).
-        const staged = await uploadImageDetailed(processed.blob, "avatar", authHeaders);
-        if (!staged.url) {
-          showToast("error", staged.message || "خطا در بارگذاری تصویر");
-          return;
-        }
-        const res = await fetch("/api/specialists/me/personnel-photo", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", ...authHeaders() },
-          body: JSON.stringify({ fileUrl: staged.url, photoKind: "profile" }),
-        });
-        const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
-        if (res.ok && data?.success) {
-          setAvatarPreview(processed.url);
-          showToast("success", "عکس پروفایل ثبت شد و پس از بررسی مرکز اعتماد نمایش داده می‌شود");
-        } else {
-          showToast("error", friendlyUploadFailure(res.status, data?.message));
-        }
-        return;
-      }
+      // All roles (clients and specialists alike) publish the profile
+      // photo immediately: public upload, then PATCH avatarUrl. No
+      // admin-review condition applies to profile pictures.
       const { url, message } = await uploadImageDetailed(processed.blob, "avatars", authHeaders);
       if (!url) {
         showToast("error", message || "خطا در بارگذاری تصویر");

@@ -2,11 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Star, CheckCircle, Briefcase, Clock, ShieldCheck, MessageSquare, Award, Search } from "lucide-react";
+import { Star, CheckCircle, Briefcase, Clock, ShieldCheck, MessageSquare, Award, Search, Flag } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Tabs } from "@/components/ui/Tabs";
 import { FavoriteButton } from "@/components/ui/FavoriteButton";
+import { ReportDialog } from "@/components/ui/ReportDialog";
+import { useCurrentUser } from "@/core/hooks/useCurrentUser";
 import { BookingWidget } from "@/components/booking/BookingWidget";
 import { formatRelativeTime } from "@/core/utils/jalali";
 
@@ -65,6 +67,11 @@ export default function SpecialistProfileInteractive({
   portfolio,
 }: Props) {
   const [activeTab, setActiveTab] = useState<"about" | "reviews" | "portfolio">("about");
+  // Violation reporting is a customer capability: show it only to signed-in
+  // non-specialist viewers. The API still enforces authentication and the
+  // self-report ban server-side.
+  const { user: viewer } = useCurrentUser();
+  const canReport = Boolean(viewer && viewer.role !== "specialist");
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -120,6 +127,21 @@ export default function SpecialistProfileInteractive({
                   {specialist.trustScore} امتیاز اعتماد
                 </span>
               </div>
+              {canReport && (
+                <div className="mt-3 flex justify-center sm:justify-start">
+                  <ReportDialog
+                    entityType="specialist"
+                    entityId={specialist.id}
+                    entityName={specialist.fullName}
+                    trigger={
+                      <span className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-zinc-500 transition-colors hover:text-red-400">
+                        <Flag size={13} />
+                        گزارش تخلف متخصص
+                      </span>
+                    }
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>

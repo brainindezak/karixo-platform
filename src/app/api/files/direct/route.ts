@@ -81,9 +81,10 @@ export async function POST(req: NextRequest) {
         if (scan !== 'clean') {
           console.warn('[direct-upload] malware scan skipped — KARIXO_UPLOAD_SCAN_POLICY=allow-unscanned');
         }
-        // Mission 9: specialist avatars staged for the profile-photo review
-        // queue stay private until an admin approves + promotes them.
-        const visibility = bucket === 'attachments' || (intent.folder === 'avatars' && user.role === 'specialist') ? 'private' : 'public';
+        // Specialist profile photos publish immediately like client
+        // avatars (DB publication guards removed in 0147) — only
+        // attachments stay private on this path.
+        const visibility = bucket === 'attachments' ? 'private' : 'public';
         const result = await adapter.upload({ key: intent.object_key, bucket, data: bytes, contentType: intent.content_type, public: visibility === 'public' });
         if (!result.success) { await mark('unconfirmed'); return chatError(503, 'UPLOAD_OUTCOME_UNCONFIRMED'); }
         const file = await db.transaction(async (tx) => {

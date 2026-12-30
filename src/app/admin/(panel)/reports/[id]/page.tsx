@@ -13,6 +13,8 @@ import {
   XCircle,
   Eye,
   ShieldAlert,
+  Briefcase,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -66,6 +68,7 @@ const entityTypeLabels: Record<string, string> = {
   message: "پیام",
   review: "نظر",
   offer: "پیشنهاد",
+  specialist: "متخصص",
 };
 
 const entityTypeIcons: Record<string, typeof User> = {
@@ -73,6 +76,7 @@ const entityTypeIcons: Record<string, typeof User> = {
   message: MessageCircle,
   review: Star,
   offer: FileText,
+  specialist: Briefcase,
 };
 
 export default function AdminReportDetailPage({ params }: { params: Promise<{ id: string }> }) {
@@ -237,6 +241,21 @@ export default function AdminReportDetailPage({ params }: { params: Promise<{ id
               </div>
             </div>
           </div>
+
+          {report.entityType === "specialist" && (
+            <div className="mt-5">
+              <Link
+                href={`/specialists/${report.entityId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 px-3.5 py-2 text-[11px] font-bold text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-300 transition-colors"
+              >
+                <Briefcase size={13} />
+                مشاهده پروفایل عمومی متخصص
+                <ExternalLink size={12} className="text-zinc-500" />
+              </Link>
+            </div>
+          )}
 
           <p className="text-[10px] text-zinc-500 mt-4">
             ثبت شده در: {formatJalaliDate(report.createdAt)}

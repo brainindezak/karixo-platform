@@ -1,15 +1,15 @@
 {
   "caveat": "Static discovery only; raw SQL candidates need source inspection, and category/identity hints are heuristics, not authorization proofs.",
   "counts": {
-    "typescriptFiles": 984,
+    "typescriptFiles": 985,
     "drizzleAll": {
-      "from": 71,
+      "from": 70,
       "innerJoin": 20,
       "leftJoin": 25,
       "rightJoin": 0,
       "fullJoin": 0,
       "insert": 50,
-      "update": 26,
+      "update": 27,
       "delete": 51
     },
     "drizzleProduct": {
@@ -19,10 +19,10 @@
       "rightJoin": 0,
       "fullJoin": 0,
       "insert": 2,
-      "update": 17,
+      "update": 18,
       "delete": 0
     },
-    "rawSqlCandidates": 170
+    "rawSqlCandidates": 172
   },
   "drizzle": [
     {
@@ -491,7 +491,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/reports/route.ts",
-      "line": 28,
+      "line": 32,
       "operation": "leftJoin",
       "category": "staff-or-administration",
       "function": "<anonymous>",
@@ -507,7 +507,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/admin/reports/route.ts",
-      "line": 52,
+      "line": 57,
       "operation": "from",
       "category": "staff-or-administration",
       "function": "<anonymous>",
@@ -1359,8 +1359,32 @@
     },
     {
       "kind": "drizzle",
+      "file": "src/app/api/specialists/me/personnel-photo/route.ts",
+      "line": 151,
+      "operation": "update",
+      "category": "authenticated-owner",
+      "function": "<anonymous>",
+      "referencedColumns": [
+        "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [
+        {
+          "method": "set",
+          "fields": [
+            "avatarUrl",
+            "updatedAt"
+          ],
+          "wildcard": false,
+          "reference": null
+        }
+      ],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
       "file": "src/app/api/specialists/me/route.ts",
-      "line": 324,
+      "line": 330,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1446,7 +1470,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 173,
+      "line": 171,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1464,7 +1488,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 203,
+      "line": 201,
       "operation": "update",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -1490,7 +1514,7 @@
     {
       "kind": "drizzle",
       "file": "src/app/api/users/profile/route.ts",
-      "line": 259,
+      "line": 257,
       "operation": "from",
       "category": "authenticated-owner",
       "function": "<anonymous>",
@@ -2652,22 +2676,6 @@
       "kind": "drizzle",
       "file": "src/tests/mission9-trust-acceptance.test.ts",
       "line": 236,
-      "operation": "from",
-      "category": "test-only",
-      "function": "main",
-      "referencedColumns": [
-        "id"
-      ],
-      "wildcardProjection": true,
-      "writeProjections": [],
-      "identityHints": [
-        "runWithRlsUserIdentity"
-      ]
-    },
-    {
-      "kind": "drizzle",
-      "file": "src/tests/mission9-trust-acceptance.test.ts",
-      "line": 267,
       "operation": "from",
       "category": "test-only",
       "function": "main",
@@ -4625,7 +4633,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/avatar-upload-disposable.test.ts",
-      "line": 47,
+      "line": 51,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/avatar-upload-disposable.test.ts",
+      "line": 127,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -5143,7 +5158,7 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/reports-access-disposable.test.ts",
-      "line": 42,
+      "line": 139,
       "sqlVerb": "FROM",
       "category": "test-only"
     },
@@ -5479,7 +5494,14 @@
     {
       "kind": "raw-sql-candidate",
       "file": "scripts/tests/service-booking-http-disposable.mjs",
-      "line": 2304,
+      "line": 1597,
+      "sqlVerb": "FROM",
+      "category": "test-only"
+    },
+    {
+      "kind": "raw-sql-candidate",
+      "file": "scripts/tests/service-booking-http-disposable.mjs",
+      "line": 2314,
       "sqlVerb": "DELETE",
       "category": "test-only"
     },

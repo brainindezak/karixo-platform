@@ -243,31 +243,31 @@ async function main() {
       && !!dAfter?.tags.includes("personal_photo_reviewed"),
     { comp: dAfter?.breakdown.components.personalPhoto, before: dBefore?.score, after: dAfter?.score, tags: dAfter?.tags });
 
-  // Profile photo promotion path stays intact (the only public-avatar path).
+  // Profile photos publish immediately (migration 0147): the owner inserts
+  // an APPROVED row against a PUBLIC avatars file — no admin review, no
+  // pending state — and the trust engine credits it right away. (The
+  // submission route's users.avatarUrl promotion is covered end-to-end by
+  // avatar-upload-disposable; here we pin the DB-side contract + trust.)
   const profileFileId = randomUUID();
   await db.insert(storedFiles).values({
     id: profileFileId, ownerUserId: d.userId, bucket: "avatars", folder: "avatar",
     objectKey: `${tag}/avatar/${profileFileId}.png`, contentType: "image/png",
-    byteSize: 2048, visibility: "private",
+    byteSize: 2048, visibility: "public",
   });
   const profilePhotoId = randomUUID();
   await runWithRlsUserIdentity({ kind: "user", subject: d.userId }, async () => {
     await db.insert(specialistPersonnelPhotos).values({
       id: profilePhotoId, specialistId: d.profileId, fileId: profileFileId,
-      photoKind: "profile", status: "pending",
+      photoKind: "profile", status: "approved", reviewedAt: new Date(),
     });
   });
-  const profileApproveRes = await personnelPhotoReviewPost(
-    new NextRequest("http://localhost:3000/api/admin/x/personnel-photo/y/review", {
-      method: "POST", headers: staffCookie, body: JSON.stringify({ action: "approve" }),
-    }),
-    { params: Promise.resolve({ id: d.profileId, photoId: profilePhotoId }) },
-  );
   const [prFile] = await db.select().from(storedFiles).where(eq(storedFiles.id, profileFileId));
-  const [dUser2] = await db.select().from(users).where(eq(users.id, d.userId));
-  check("profile photo approval (only) promotes avatar publicly",
-    profileApproveRes?.status === 200 && prFile?.visibility === "public" && dUser2?.avatarUrl === `/api/files/${profileFileId}`,
-    { status: profileApproveRes?.status, vis: prFile?.visibility, avatar: dUser2?.avatarUrl });
+  const dProfile = await recomputeProfessionalTrust(d.profileId);
+  check("profile photo publishes immediately (public file, approved row) and earns trust points",
+    prFile?.visibility === "public"
+      && dProfile?.breakdown.components.profilePhoto.points === PROFESSIONAL_TRUST_MAX.profilePhoto
+      && !!dProfile?.tags.includes("profile_photo_approved"),
+    { vis: prFile?.visibility, comp: dProfile?.breakdown.components.profilePhoto, tags: dProfile?.tags });
 
   // ── S5: bounds sweep over the pure engine ───────────────────────────────
   const maxSum = Object.values(PROFESSIONAL_TRUST_MAX).reduce((x, y) => x + y, 0);

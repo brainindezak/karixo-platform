@@ -11,13 +11,16 @@ import { seedCompletedSpecialistOnboardingFixture } from "./specialist-onboardin
 const socket = process.env.KARIXO_DISPOSABLE_TEST_SOCKET;
 const database = "karixo_avatar_suite";
 
-// Regression for the live profile-photo upload failure: the whole staging
-// chain (folder=avatar private upload -> personnel-photo profile bind)
-// must succeed for a completed specialist, every refusal must carry a
-// Persian user-facing message, and a forged browser origin must be refused
-// WITH a message (never a messageless response clients render as a
-// generic "server unavailable" toast).
-test("specialist avatar staging upload chain and refusal messages", { skip: !socket, timeout: 30_000 }, async (t) => {
+// Regression for the live profile-photo upload failure: specialist profile
+// photos now publish IMMEDIATELY like client avatars (public upload ->
+// PATCH avatarUrl, and the personnel-photo 'profile' kind auto-approves +
+// promotes users.avatarUrl in one transaction) — with no service-setup
+// gate and no admin-review condition. The identity portrait ('personal')
+// keeps its pending-review + service-ready rules. Every refusal must carry
+// a Persian user-facing message, and a forged browser origin must be
+// refused WITH a message (never a messageless response clients render as
+// a generic "server unavailable" toast).
+test("specialist avatar publishes immediately (client parity) with refusal messages intact", { skip: !socket, timeout: 30_000 }, async (t) => {
   assert.ok(socket && /^\/tmp\/karixo-pg\.[A-Za-z0-9]+\/sock$/.test(socket));
   assert.equal(realpathSync(socket), socket);
   assert.equal(statSync(socket).uid, process.getuid?.());
@@ -39,6 +42,7 @@ test("specialist avatar staging upload chain and refusal messages", { skip: !soc
   const { createSession } = await import("../../src/app/api/_lib/session-manager");
   const { POST: uploadPOST } = await import("../../src/app/api/files/upload/route");
   const { GET: personnelPhotoGET, POST: personnelPhotoPOST } = await import("../../src/app/api/specialists/me/personnel-photo/route");
+  const { PATCH: userProfilePATCH } = await import("../../src/app/api/users/profile/route");
   const { default: sharp } = await import("sharp");
   const jpeg = await sharp({ create: { width: 8, height: 8, channels: 3, background: "#888888" } }).jpeg().toBuffer();
 
@@ -92,38 +96,72 @@ test("specialist avatar staging upload chain and refusal messages", { skip: !soc
     const clientBody = await clientAttempt.json();
     assert.equal(clientAttempt.status, 200, JSON.stringify(clientBody));
     assert.equal(clientBody.data.bucket, "avatars");
+    assert.equal(clientBody.data.private, false, "client avatar uploads are public");
 
-    // A specialist without a configured service cannot stage avatars yet.
+    // Avatar folders are exempt from the specialist service-ready gate: a
+    // specialist WITHOUT a configured service can publish a profile photo
+    // immediately (previously ONBOARDING_REQUIRED blocked the upload).
     const incompleteAttempt = await uploadPOST(uploadRequest("inc", "avatar"));
     const incompleteBody = await incompleteAttempt.json();
-    assert.equal(incompleteAttempt.status, 403);
-    assert.equal(incompleteBody.error, "ONBOARDING_REQUIRED");
-    assert.ok(typeof incompleteBody.message === "string" && incompleteBody.message.length > 0);
+    assert.equal(incompleteAttempt.status, 200,
+      `incomplete specialist avatar upload must succeed: ${JSON.stringify(incompleteBody)}`);
+    assert.equal(incompleteBody.data.bucket, "avatars");
+    assert.equal(incompleteBody.data.private, false, "specialist avatar uploads are public, not staged privately");
 
-    // The completed specialist staging chain used by the profile page.
+    // The immediate chain used by both profile pages: public upload, then
+    // PATCH avatarUrl — no personnel-photo review step.
     const staged = await uploadPOST(uploadRequest("s", "avatar"));
     const stagedBody = await staged.json();
     assert.equal(staged.status, 200, JSON.stringify(stagedBody));
-    assert.equal(stagedBody.data.private, true);
+    assert.equal(stagedBody.data.private, false, "specialist avatar uploads publish publicly");
     assert.equal(stagedBody.data.bucket, "avatars");
-    assert.match(stagedBody.data.url, /^\/api\/files\/[0-9a-f-]{36}$/i);
+    assert.ok(typeof stagedBody.data.url === "string" && stagedBody.data.url.length > 0);
+    const patched = await userProfilePATCH(new NextRequest("https://fixture.invalid/api/users/profile", {
+      method: "PATCH",
+      headers: { cookie: cookies.get("s")!, "content-type": "application/json", origin: "https://fixture.invalid" },
+      body: JSON.stringify({ avatarUrl: stagedBody.data.url }),
+    }));
+    const patchedBody = await patched.json().catch(() => null);
+    assert.equal(patched.status, 200, `specialist avatarUrl PATCH must succeed: ${JSON.stringify(patchedBody)}`);
+    assert.equal(patchedBody?.success, true);
+    const { rows: [avatarRow] } = await pool.query("SELECT avatar_url FROM users WHERE id='s'");
+    assert.equal(avatarRow.avatar_url, stagedBody.data.url, "users.avatarUrl persists the published photo immediately");
 
+    // The personnel-photo 'profile' kind also publishes immediately:
+    // approved at insert + users.avatarUrl promoted in the same request,
+    // and a replacement submission is never blocked behind a review queue.
     const bound = await personnelPhotoPOST(personnelRequest("s", { fileUrl: stagedBody.data.url, photoKind: "profile" }));
     const boundBody = await bound.json();
     assert.equal(bound.status, 201, JSON.stringify(boundBody));
-    assert.equal(boundBody.data.status, "pending");
-    assert.equal(boundBody.data.fileUrl, stagedBody.data.url);
+    assert.equal(boundBody.data.status, "approved");
+    assert.equal(boundBody.message, "عکس پروفایل شما با موفقیت منتشر شد");
+    // Replacement uploads a fresh file (file_id is unique per photo row)
+    // and is never blocked behind a review queue.
+    const replacement = await uploadPOST(uploadRequest("s", "avatar"));
+    const replacementBody = await replacement.json();
+    assert.equal(replacement.status, 200, JSON.stringify(replacementBody));
+    const rebound = await personnelPhotoPOST(personnelRequest("s", { fileUrl: replacementBody.data.url, photoKind: "profile" }));
+    assert.equal(rebound.status, 201, "profile-photo replacement is never blocked by a pending review");
 
     const current = await personnelPhotoGET(personnelRequest("s"));
     const currentBody = await current.json();
     assert.equal(current.status, 200);
-    assert.equal(currentBody.data.profile?.status, "pending");
+    assert.equal(currentBody.data.profile?.status, "approved");
 
-    // The pending profile photo must be previewable by its owner at the
-    // returned fileUrl (private avatars staging), while another account is
-    // refused. Before the authorizeStoredFile avatars branch, the owner
-    // got 403 on their own just-uploaded photo and reviewers saw a broken
-    // image — the upload looked lost on both sides.
+    // The identity portrait ('personal') keeps its gates: no configured
+    // service -> 409, and an avatars-bucket file can never pose as one.
+    const personalGate = await personnelPhotoPOST(personnelRequest("inc", { fileUrl: stagedBody.data.url, photoKind: "personal" }));
+    const personalGateBody = await personalGate.json().catch(() => null);
+    assert.equal(personalGate.status, 409, `personal portrait without service setup must stay gated: ${JSON.stringify(personalGateBody)}`);
+    assert.equal(personalGateBody?.error, "SERVICE_CONFIGURATION_REQUIRED");
+    const personalWrongBucket = await personnelPhotoPOST(personnelRequest("s", { fileUrl: stagedBody.data.url, photoKind: "personal" }));
+    const personalWrongBucketBody = await personalWrongBucket.json().catch(() => null);
+    assert.equal(personalWrongBucket.status, 400, `avatars file must not bind as a personal portrait: ${JSON.stringify(personalWrongBucketBody)}`);
+    assert.equal(personalWrongBucketBody?.error, "PRIVATE_PHOTO_FILE_REQUIRED");
+
+    // The published (public) profile photo is previewable by its owner at
+    // the returned fileUrl — and, being a public avatar, by anyone else
+    // too, exactly like a client avatar.
     const { GET: fileGET } = await import("../../src/app/api/files/[id]/route");
     const fileRequest = (user: string) => new NextRequest(`https://fixture.invalid${stagedBody.data.url}?format=json`, {
       headers: { cookie: cookies.get(user)!, origin: "https://fixture.invalid" },
@@ -134,7 +172,7 @@ test("specialist avatar staging upload chain and refusal messages", { skip: !soc
     assert.equal(ownPreviewBody?.success, true);
     assert.ok(typeof ownPreviewBody?.data?.url === "string" && ownPreviewBody.data.url.length > 0, "owner preview must resolve to a signed URL");
     const strangerPreview = await fileGET(fileRequest("inc"), { params: Promise.resolve({ id: stagedBody.data.id }) });
-    assert.equal(strangerPreview.status, 403, `another account must not read the private pending photo (status ${strangerPreview.status})`);
+    assert.equal(strangerPreview.status, 200, `a published public avatar is readable by other accounts (status ${strangerPreview.status})`);
   } finally {
     await pool.end();
   }
