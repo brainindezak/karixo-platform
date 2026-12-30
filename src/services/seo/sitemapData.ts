@@ -2,6 +2,7 @@ import { unstable_cache } from "next/cache";
 import { db } from "@/db";
 import { fetchCatalogTree } from "@/db/catalog";
 import { getIndexableServiceMatrix } from "./serviceSeo";
+import { getSitemapSpecialists } from "@/services/search/specialistSearch";
 import { buildSitemapEntries } from "./sitemapEntries";
 
 // Hosting builds have no production DB. Read on request and cache ONLY a real,
@@ -39,8 +40,21 @@ const readCategorySlugs = unstable_cache(
   { revalidate: 3600 }
 );
 
+// Public specialist profiles behind the shared indexability gate. Unlike
+// the supply readers, an EMPTY list is legitimate here (no qualifying
+// profiles yet) and may be cached; a failing read throws out of
+// unstable_cache (never cached) and is logged + omitted by the caller.
+const readSitemapSpecialists = unstable_cache(
+  async () => {
+    const rows = await getSitemapSpecialists();
+    return rows.map((r) => ({ id: r.id, updatedAt: r.updatedAt }));
+  },
+  ["sitemap-specialists-v1"],
+  { revalidate: 3600 }
+);
+
 export async function loadSitemap() {
-  const [matrix, categorySlugs] = await Promise.all([
+  const [matrix, categorySlugs, specialists] = await Promise.all([
     // Fail closed (omit URLs) but never silently: an empty sitemap must be
     // diagnosable in server logs.
     readSupply().catch((error) => {
@@ -51,6 +65,10 @@ export async function loadSitemap() {
       console.error("[sitemap] category slugs read failed:", error);
       return [] as string[];
     }),
+    readSitemapSpecialists().catch((error) => {
+      console.error("[sitemap] specialists read failed:", error);
+      return [] as { id: string; updatedAt: Date }[];
+    }),
   ]);
-  return buildSitemapEntries(matrix, categorySlugs);
+  return buildSitemapEntries(matrix, categorySlugs, specialists);
 }

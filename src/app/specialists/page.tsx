@@ -1,19 +1,29 @@
 // ─── /specialists — authenticated customer marketplace ─────────────────────
-// The server layout performs database-backed customer-role authorization before
-// this shell or its interactive directory is rendered.
+// This page performs database-backed customer-role authorization before the
+// shell or its interactive directory is rendered, and stays out of the index.
+// Public profiles live under [id] and are gated there, not here.
 
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { Scale } from "lucide-react";
 import SpecialistsPageClient from "@/components/specialists/SpecialistsPageClient";
 import { getPublicCatalogTree } from "@/services/catalog/publicCatalogCache";
+import { requireServerPageRole } from "@/app/api/_lib/page-guard";
+
+export const metadata: Metadata = {
+  title: { absolute: "متخصصان | کاریکسو" },
+  description: "بازار متخصصان کاریکسو — ویژه مشتریان واردشده",
+  robots: { index: false, follow: false, noarchive: true, nosnippet: true },
+};
 
 // The root nonce CSP keeps HTML request-rendered. The public catalog projection
 // has its own cache; keeping CSP and HTML nonces aligned takes precedence over ISR.
 
 export default async function SpecialistsPage() {
+  await requireServerPageRole(["client"]);
   let categories: { slug: string; name: string; icon: string | null; subcategoryCount: number }[] = [];
   try {
     const tree = await getPublicCatalogTree();

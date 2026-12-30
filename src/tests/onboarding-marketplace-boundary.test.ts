@@ -42,6 +42,7 @@ const pageGuard = read("src/app/api/_lib/page-guard.ts");
 const capabilityGate = read("src/app/api/_lib/capability.ts");
 const specialistLayout = read("src/app/specialist/layout.tsx");
 const marketLayout = read("src/app/specialists/layout.tsx");
+const marketDirectory = read("src/app/specialists/page.tsx");
 const directory = read("src/app/api/specialists/route.ts");
 const explore = read("src/app/api/explore/specialists/route.ts");
 const exploreProfile = read("src/app/api/explore/specialists/[id]/route.ts");
@@ -73,7 +74,10 @@ assert.doesNotMatch(pageGuard, /pathname === "\/specialist\/profile"/,
 assert.match(capabilityGate, /ONBOARDING_REQUIRED/);
 assert.match(capabilityGate, /allowDuringOnboarding/);
 assert.doesNotMatch(capabilityGate, /new Set\(\[\s*"profile"/);
-assert.match(marketLayout, /requireServerPageRole\(\["client"\]\)/);
+assert.match(marketDirectory, /requireServerPageRole\(\["client"\]\)/,
+  "the authenticated specialists directory page guards itself server-side");
+assert.doesNotMatch(marketLayout, /requireServerPageRole/,
+  "the specialists layout must not subtree-guard public [id] profiles");
 for (const route of [directory, explore, exploreProfile, availability, agentSearch]) {
   assert.match(route, /requireMarketplaceClient/);
 }

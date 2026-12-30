@@ -343,14 +343,30 @@ export async function getSpecialistByIdDb(id: string): Promise<SpecialistSearchR
  * Public but incomplete profiles can still be opened; only profiles meeting
  * this separate quality threshold enter search and the sitemap.
  */
+/**
+ * The indexability quality gate over plain profile fields. Both the row-based
+ * {@link isSpecialistIndexable} (sitemap) and the public profile loader
+ * (page metadata) delegate here, so a profile can never be in the sitemap
+ * yet noindex — or indexed yet absent from the sitemap.
+ */
+export function meetsSpecialistIndexQuality(input: {
+  id: string;
+  verificationStatus: string | null;
+  isAvailable: boolean | null;
+  bio: string | null;
+  skills: readonly string[] | null;
+}): boolean {
+  if (isDevTestSpecialist(input.id)) return false;
+  const publiclyEligible =
+    isIdentityApproved(input.verificationStatus) && input.isAvailable === true;
+  const hasBio = (input.bio ?? "").trim().length >= 30;
+  const hasSkills = Array.isArray(input.skills) && input.skills.length >= 1;
+  return publiclyEligible && hasBio && hasSkills;
+}
+
 export function isSpecialistIndexable(s: SpecialistSearchRow | null): boolean {
   if (!s) return false;
-  if (isDevTestSpecialist(s.id)) return false;
-  const publiclyEligible =
-    isIdentityApproved(s.verificationStatus) && s.isAvailable === true;
-  const hasBio = (s.bio ?? "").trim().length >= 30;
-  const hasSkills = Array.isArray(s.skills) && s.skills.length >= 1;
-  return publiclyEligible && hasBio && hasSkills;
+  return meetsSpecialistIndexQuality(s);
 }
 
 /**

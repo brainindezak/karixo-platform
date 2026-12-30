@@ -1154,22 +1154,6 @@
     },
     {
       "kind": "drizzle",
-      "file": "src/app/api/explore/specialists/[id]/route.ts",
-      "line": 79,
-      "operation": "leftJoin",
-      "category": "public-discovery",
-      "function": "GET",
-      "referencedColumns": [
-        "firstName",
-        "id",
-        "lastName"
-      ],
-      "wildcardProjection": false,
-      "writeProjections": [],
-      "identityHints": []
-    },
-    {
-      "kind": "drizzle",
       "file": "src/app/api/finance/escrows/[id]/process/route.ts",
       "line": 195,
       "operation": "from",
@@ -1817,6 +1801,22 @@
       "referencedColumns": [
         "email",
         "id"
+      ],
+      "wildcardProjection": false,
+      "writeProjections": [],
+      "identityHints": []
+    },
+    {
+      "kind": "drizzle",
+      "file": "src/services/search/specialistProfile.ts",
+      "line": 117,
+      "operation": "leftJoin",
+      "category": "application-service-review",
+      "function": "loadPublicSpecialistProfile",
+      "referencedColumns": [
+        "firstName",
+        "id",
+        "lastName"
       ],
       "wildcardProjection": false,
       "writeProjections": [],
@@ -3328,7 +3328,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 75,
+      "line": 74,
       "operation": "insert",
       "category": "test-only",
       "function": "insertSpecialist",
@@ -3355,7 +3355,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 107,
+      "line": 106,
       "operation": "delete",
       "category": "test-only",
       "function": "deleteSpecialist",
@@ -3369,7 +3369,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 217,
+      "line": 216,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3388,7 +3388,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 233,
+      "line": 232,
       "operation": "insert",
       "category": "test-only",
       "function": "main",
@@ -3412,7 +3412,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 407,
+      "line": 408,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
@@ -3426,7 +3426,7 @@
     {
       "kind": "drizzle",
       "file": "src/tests/search-consistency.test.ts",
-      "line": 416,
+      "line": 417,
       "operation": "delete",
       "category": "test-only",
       "function": "main",
