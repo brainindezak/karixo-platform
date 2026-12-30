@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
-const profile = read("src/app/api/explore/specialists/[id]/route.ts");
+const profile = read("src/services/search/specialistProfile.ts");
 const reviews = read("src/app/api/reviews/route.ts");
 const check = (label: string, ok: boolean) => {
   console.log(`${ok ? "✅" : "❌"} ${label}`);

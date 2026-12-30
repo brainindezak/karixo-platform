@@ -62,9 +62,14 @@ function exists(rel: string): boolean {
   const rule = Array.isArray(rules) ? rules[0] : rules;
   const entries = Array.isArray(rule.disallow) ? rule.disallow : [rule.disallow ?? ""];
   for (const path of ["api", "admin", "client", "specialist", "chat", "payment-gateway", "finance",
-    "moderator", "super-admin", "support/desk", "notifications", "profile", "requests", "specialists"]) {
+    "moderator", "super-admin", "support/desk", "notifications", "profile", "requests"]) {
     check(`robots blocks bare /${path} and descendants`, entries.includes(`/${path}$`) && entries.includes(`/${path}/`));
   }
+  // /specialists is NOT a blanket-blocked prefix: the authenticated directory
+  // and compare tool are excluded, but public /specialists/{id} profiles must
+  // stay crawlable (their indexability is gated per-profile in page metadata).
+  check("robots blocks only the bare /specialists directory (exact-$)", entries.includes("/specialists$") && !entries.includes("/specialists/"));
+  check("robots blocks the specialists compare tool", entries.includes("/specialists/compare$") && entries.includes("/specialists/compare/"));
   for (const p of ["/login", "/register", "/search", "/guides", "/support"]) {
     check(`robots permits crawling ${p}`, !entries.some((e) => e.endsWith("$") ? p === e.slice(0, -1) : p.startsWith(e)));
   }
@@ -82,7 +87,10 @@ function exists(rel: string): boolean {
     check(`sitemap includes exactly one canonical ${path}`, entries.filter((e) => e.url === `${siteOrigin}${path}`).length === 1);
   }
   check("sitemap never emits unsupported geography or user profiles", !entries.some((e) => /\/specialists\/|home-cleaning\/fars/.test(e.url)));
-  check("authenticated specialist marketplace is not published in the public sitemap", !entries.some((e) => e.url.endsWith("/specialists") || e.url.includes("/specialists/")));
+  check("authenticated specialist marketplace directory is not published in the public sitemap", !entries.some((e) => e.url.endsWith("/specialists")));
+  const withProfiles = buildSitemapEntries(matrix, [], [{ id: "spc_profilegate1", updatedAt: new Date("2026-01-01T00:00:00.000Z") }]);
+  check("sitemap emits gated public profiles exactly once, never the directory", withProfiles.filter((e) => e.url === `${siteOrigin}/specialists/spc_profilegate1`).length === 1 && !withProfiles.some((e) => e.url.endsWith("/specialists")));
+  check("sitemap profile lastmod is the real profile update time", withProfiles.find((e) => e.url.endsWith("/specialists/spc_profilegate1"))?.lastModified instanceof Date);
   check("empty supply yields no market-specific URLs but retains guides", buildSitemapEntries([]).every((e) => !/\/(service|specialists)\//.test(e.url)));
   check("DB-supplied category slugs appear as canonical /services/<slug> URLs", buildSitemapEntries(matrix, ["facilities", "auto"]).filter((e) => /\/services\/(facilities|auto)$/.test(e.url)).length === 2);
   check("category URLs are omitted only when slugs are omitted (unit fixtures)", buildSitemapEntries(matrix).every((e) => !/\/services\//.test(e.url)));
@@ -223,10 +231,14 @@ function exists(rel: string): boolean {
   );
 }
 
-// Profiles remain product pages but never expose person data via SEO metadata.
+// Public profiles are indexable ONLY through the shared quality gate:
+// complete profiles get canonical + truthful JSON-LD; thin public profiles
+// stay reachable with noindex,follow and never enter the sitemap.
 {
-  const src = read("src/app/specialists/[id]/layout.tsx");
-  check("profile layout noindexes without social or personal schema", /index:\s*false/.test(src) && !/JsonLd|getSpecialist|Review|aggregateRating/.test(src) && src.includes("openGraph: null"));
+  const src = read("src/app/specialists/[id]/page.tsx");
+  check("profile metadata is gated per-profile (indexable ↔ noindex branch)", src.includes("generateMetadata") && src.includes("loadPublicSpecialistProfile") && /index:\s*false/.test(src) && /index:\s*true/.test(src) && src.includes("loaded.indexable"));
+  check("indexable profiles carry a self canonical and rating only from real reviews", src.includes("alternates: { canonical: url }") && src.includes("specialistLd") && src.includes("includeRating: p.totalReviews > 0"));
+  check("no blanket profile layout noindex remains", !exists("src/app/specialists/[id]/layout.tsx"));
   check("profile image no longer embeds personal fields", !exists("src/app/specialists/[id]/opengraph-image.tsx"));
   check("service and category pages use aggregate data only", !/ServiceSpecialistCard|fullName|avatarUrl/.test(read("src/components/seo/ServiceSeoPage.tsx")) && !/from \"@\/db\/schema\"/.test(read("src/app/services/[slug]/page.tsx")));
 }
@@ -240,8 +252,12 @@ function exists(rel: string): boolean {
     !/^"use client"/m.test(src)
   );
   check(
-    "specialist profile shell checks eligibility without serializing public profile fields",
-    src.includes("hasPublicSpecialistProfile") && !src.includes("getPublicSpecialistProfile")
+    "specialist profile page loads via the shared public loader",
+    src.includes("loadPublicSpecialistProfile") && !src.includes("hasPublicSpecialistProfile")
+  );
+  check(
+    "specialist profile page server-renders real profile HTML (initialData)",
+    src.includes("initialData={p}")
   );
   // And it must hand off interactive parts to a client island, not the page.
   check(
@@ -305,8 +321,9 @@ function exists(rel: string): boolean {
   const search = read("src/services/search/specialistSearch.ts");
   const serviceSeo = read("src/services/seo/serviceSeo.ts");
   check(
-    "isSpecialistIndexable rejects dev test accounts",
-    /isSpecialistIndexable[\s\S]{0,500}isDevTestSpecialist/.test(search)
+    "isSpecialistIndexable delegates to the shared quality gate that rejects dev test accounts",
+    /meetsSpecialistIndexQuality[\s\S]{0,500}isDevTestSpecialist/.test(search) &&
+      /isSpecialistIndexable[\s\S]{0,200}meetsSpecialistIndexQuality/.test(search)
   );
   check(
     "public specialist queries share exact-ID and suffix-based demo exclusions",

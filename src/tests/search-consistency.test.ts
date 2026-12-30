@@ -36,7 +36,6 @@ import { buildPersianLikePattern, normalizePersian, matchesQuery } from "@/core/
 import { GET as searchApi } from "@/app/api/search/route";
 import { buildSitemapEntries } from "@/services/seo/sitemapEntries";
 import { getIndexableServiceMatrix } from "@/services/seo/serviceSeo";
-import { metadata as profileMetadata } from "@/app/specialists/[id]/layout";
 import { karixoAgent } from "@/core/agent/KarixoAgentCore";
 import { createSession } from "@/app/api/_lib/session-manager";
 
@@ -140,13 +139,13 @@ async function main() {
     );
     const searchRouteSrc = readFileSync(join(process.cwd(), "src", "app", "api", "search", "route.ts"), "utf8");
     const sitemapSrc = readFileSync(join(process.cwd(), "src", "app", "sitemap.xml", "route.ts"), "utf8");
-    const layoutSrc = readFileSync(
-      join(process.cwd(), "src", "app", "specialists", "[id]", "layout.tsx"),
+    const profilePageSrc = readFileSync(
+      join(process.cwd(), "src", "app", "specialists", "[id]", "page.tsx"),
       "utf8"
     );
     check("search route no longer imports @/db/specialists", !searchRouteSrc.includes("@/db/specialists"));
     check("sitemap.ts no longer imports @/db/specialists", !sitemapSrc.includes("@/db/specialists"));
-    check("specialist layout no longer imports @/db/specialists", !layoutSrc.includes("@/db/specialists"));
+    check("specialist profile page no longer imports @/db/specialists", !profilePageSrc.includes("@/db/specialists"));
     check(
       "search route uses the DB-first service",
       searchRouteSrc.includes("searchSpecialistsDb")
@@ -275,10 +274,12 @@ async function main() {
     const freshSitemap = await getSitemapSpecialists();
     check("new approved specialist appears in sitemap query", freshSitemap.some((s) => s.id === freshId));
 
-    const sitemapOut = buildSitemapEntries(await getIndexableServiceMatrix());
-    check("generated sitemap never emits user profile URLs", sitemapOut.every((e) => !e.url.includes("/specialists/")));
-    const profileRobots = typeof profileMetadata.robots === "object" ? profileMetadata.robots : undefined;
-    check("public product profiles do not publish names or indexable metadata", profileRobots?.index === false && !JSON.stringify(profileMetadata).includes(freshName));
+    const sitemapOut = buildSitemapEntries(await getIndexableServiceMatrix(), [], await getSitemapSpecialists());
+    check("generated sitemap emits gated public profile URLs but never the directory", sitemapOut.some((e) => e.url.endsWith(`/specialists/${freshId}`)) && sitemapOut.every((e) => !e.url.endsWith("/specialists")));
+    const { generateMetadata: profileGenerateMetadata } = await import("@/app/specialists/[id]/page");
+    const freshProfileMeta = await profileGenerateMetadata({ params: Promise.resolve({ id: freshId }) });
+    const freshProfileRobots = typeof freshProfileMeta.robots === "object" ? freshProfileMeta.robots : undefined;
+    check("indexable public profile publishes name metadata and is indexable", freshProfileRobots?.index === true && JSON.stringify(freshProfileMeta).includes(freshName), freshProfileMeta.title);
 
     // ── 5. Hidden specialists never appear in public surfaces ──────────────
     await insertSpecialist({

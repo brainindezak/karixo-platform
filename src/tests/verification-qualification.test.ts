@@ -514,7 +514,7 @@ function testSpecialistSelfViewSourceLevel() {
     /ON CONFLICT \(specialist_id,service_id\)/.test(primarySelectionDb) &&
     primarySelectionDb.indexOf("specialist_services") < primarySelectionDb.indexOf("ensureQualificationRows(tx"));
   const publicSpecialistRoute = readFileSync(
-    join(process.cwd(), "src", "app", "api", "explore", "specialists", "[id]", "route.ts"),
+    join(process.cwd(), "src", "services", "search", "specialistProfile.ts"),
     "utf8"
   );
   check("4b public profile obtains only the database-approved certificate aggregate",

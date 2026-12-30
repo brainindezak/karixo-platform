@@ -666,7 +666,7 @@ function main() {
     fabricated.length === 0,
     fabricated.map((f) => relative(process.cwd(), f))
   );
-  const exploreDetailSrc = readCode("src/app/api/explore/specialists/[id]/route.ts");
+  const exploreDetailSrc = readCode("src/services/search/specialistProfile.ts");
   check(
     "6a the public specialist profile exposes real bookable services",
     exploreDetailSrc.includes("bookableServices")

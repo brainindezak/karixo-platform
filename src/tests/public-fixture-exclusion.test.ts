@@ -38,7 +38,7 @@ check("the demo request ID is recognized", DEVELOPMENT_ONLY_REQUEST_IDS.every(is
 const search = source("src/services/search/specialistSearch.ts");
 const exploreSpecialists = source("src/app/api/explore/specialists/route.ts");
 const specialists = source("src/app/api/specialists/route.ts");
-const publicProfile = source("src/app/api/explore/specialists/[id]/route.ts");
+const publicProfile = source("src/services/search/specialistProfile.ts");
 const requestList = source("src/app/api/explore/requests/route.ts");
 const requestDetail = source("src/app/api/explore/requests/[id]/route.ts");
 const requestCategories = source("src/app/api/explore/categories/route.ts");
