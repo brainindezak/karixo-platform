@@ -35,6 +35,24 @@ import { SESSION_COOKIE } from "@/app/api/_lib/session-cookie";
 import { entryForLoginPath, entryForPrivatePath } from "@/core/auth/entries";
 import { createContentSecurityPolicy } from "@/core/security/content-security-policy";
 
+// Canonical public host, resolved from the RUNTIME environment — never from
+// build-time values. The production Docker image is built offline with
+// CONTEXT=deploy-preview (see Dockerfile), so any host-based SEO header
+// baked into routes-manifest.json at build time is evaluated with preview
+// assumptions and leaks into production (this exact bug once noindexed
+// karixo.ir itself). The proxy sees the real request host on every request,
+// which is the only reliable place for the www -> apex redirect and the
+// non-canonical-host noindex guard below.
+function canonicalHostname(): string {
+  try {
+    return new URL(process.env.SEO_CANONICAL_ORIGIN ?? "https://karixo.ir").hostname.toLowerCase();
+  } catch {
+    return "karixo.ir";
+  }
+}
+const CANONICAL_HOST = canonicalHostname();
+const PREVIEW_CONTEXTS = new Set(["deploy-preview", "branch-deploy"]);
+
 function nextWithNonce(req: NextRequest, headers = new Headers(req.headers)) {
   const nonce = btoa(crypto.randomUUID());
   const policy = createContentSecurityPolicy(nonce, {
@@ -56,11 +74,41 @@ function nextWithNonce(req: NextRequest, headers = new Headers(req.headers)) {
       "private, no-cache, no-store, max-age=0, must-revalidate, no-transform",
     );
   }
+  // Runtime host guard (replaces the old build-time blanket rule in
+  // next.config.ts): preview deployments and every non-canonical host must
+  // never compete with the real domain in search results. The canonical
+  // host itself — karixo.ir in production — is deliberately left clean.
+  // Private paths keep their own stronger noindex layers on top of this.
+  const requestHost = (req.headers.get("host") ?? "").split(":")[0]?.toLowerCase();
+  if (
+    PREVIEW_CONTEXTS.has((process.env.CONTEXT ?? "").trim()) ||
+    (requestHost && requestHost !== CANONICAL_HOST)
+  ) {
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  }
   return response;
 }
 
 export default function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;
+
+  // www -> canonical apex, permanently (308 preserves method, path and
+  // query). Runs before every branch below so page and API requests on the
+  // www host consolidate on the canonical domain instead of serving
+  // duplicate 200 responses that split indexing signals. Preview-context
+  // deployments never redirect (their hostnames are not the public www).
+  const requestHost = (req.headers.get("host") ?? "").split(":")[0]?.toLowerCase();
+  if (
+    !PREVIEW_CONTEXTS.has((process.env.CONTEXT ?? "").trim()) &&
+    !CANONICAL_HOST.startsWith("www.") &&
+    requestHost === `www.${CANONICAL_HOST}`
+  ) {
+    const url = req.nextUrl.clone();
+    url.protocol = "https";
+    url.hostname = CANONICAL_HOST;
+    url.port = "";
+    return NextResponse.redirect(url, 308);
+  }
 
   // API routes must keep returning JSON 401s from their own auth guards —
   // NEVER an HTML redirect to /login. Explicit and first, so a future prefix

@@ -1,5 +1,4 @@
 import { privateCrawlPrefixes, noindexReadPrefixes, privateRobotsHeader } from "./src/services/seo/crawlPolicy";
-import { canonicalOrigin } from "./src/services/seo/site";
 import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
@@ -111,15 +110,14 @@ const nextConfig: NextConfig = {
 
   async headers() {
     return [
-      {
-        // Other hosts (including previews and staging) must
-        // never compete with the real canonical host. Crawlers can read this.
-        source: "/:path*",
-        ...(process.env.CONTEXT === "deploy-preview" || process.env.CONTEXT === "branch-deploy" ? {} : {
-          missing: [{ type: "host" as const, value: new URL(canonicalOrigin(process.env.SEO_CANONICAL_ORIGIN)).hostname.replaceAll(".", "\\.") }],
-        }),
-        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
-      },
+      // NOTE: host-based noindex for preview/staging hosts is intentionally
+      // NOT declared here. headers() is evaluated at BUILD time and baked
+      // into routes-manifest.json, and the production Docker image is built
+      // with CONTEXT=deploy-preview (offline build) — a build-time
+      // CONTEXT-conditional rule silently dropped its host condition and
+      // noindexed karixo.ir itself in production. src/proxy.ts owns this
+      // guard at RUNTIME from the actual request host; do not reintroduce
+      // a build-time blanket rule here.
       ...[...privateCrawlPrefixes, ...noindexReadPrefixes].map((path) => ({
         source: `/${path}/:rest*`,
         headers: [privateRobotsHeader],

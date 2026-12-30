@@ -91,25 +91,31 @@ test('browser CSP uses a request nonce and exact realtime source only when enabl
   assert.doesNotMatch(invalid, /wss:/);
 });
 
-test('SEO noindex is unconditional in hosted previews and uses an exact canonical host elsewhere', async () => {
-  const { default: wrapper } = await import('../../next.config.ts?fixture=seo');
+test('SEO host noindex is a runtime proxy decision, never a build-time blanket rule', async () => {
+  const { default: wrapper } = await import('../../next.config.ts?fixture=seo-runtime-host');
   const config = typeof wrapper === 'function' ? await wrapper('phase-production-build', { defaultConfig: {} }) : wrapper;
-  const keys = ['CONTEXT', 'SEO_CANONICAL_ORIGIN'];
-  const prior = keys.map((key) => process.env[key]);
-  try {
-    process.env.SEO_CANONICAL_ORIGIN = 'https://example.ir';
-    const rule = async () => (await config.headers()).find((item) => item.headers.some((header) => header.key === 'X-Robots-Tag' && header.value === 'noindex, nofollow'));
-    process.env.CONTEXT = 'production';
-    assert.deepEqual((await rule()).missing, [{ type: 'host', value: 'example\\.ir' }]);
-    for (const preview of ['deploy-preview', 'branch-deploy']) {
-      process.env.CONTEXT = preview;
-      assert.equal((await rule()).missing, undefined);
-    }
-  } finally {
-    for (const [i, key] of keys.entries()) {
-      if (prior[i] === undefined) delete process.env[key]; else process.env[key] = prior[i];
-    }
+  const rules = await config.headers();
+  const robotsRules = rules.filter((item) => item.headers.some((header) => header.key === 'X-Robots-Tag'));
+  // headers() is evaluated at BUILD time and baked into routes-manifest.json.
+  // The production Docker image builds with CONTEXT=deploy-preview, so the old
+  // CONTEXT-conditional blanket rule silently dropped its host condition and
+  // noindexed karixo.ir itself in production. No build-time X-Robots rule may
+  // span every path; private/read surfaces keep their path-scoped rules.
+  assert.ok(robotsRules.length > 0, 'private-path X-Robots rules must remain in next.config');
+  for (const rule of robotsRules) {
+    assert.notEqual(rule.source, '/:path*', 'blanket noindex must not be baked at build time');
+    assert.notEqual(rule.source, '/(.*)', 'blanket noindex must not be baked at build time');
   }
+  // The host decision moved to runtime: the proxy sees the real Host header on
+  // every request, so preview contexts and non-canonical hosts are noindexed
+  // there, and www permanently redirects to the canonical apex.
+  const { readFileSync } = await import('node:fs');
+  const proxy = readFileSync(new URL('../../src/proxy.ts', import.meta.url), 'utf8');
+  assert.match(proxy, /PREVIEW_CONTEXTS/, 'proxy must classify preview contexts at runtime');
+  assert.match(proxy, /CANONICAL_HOST/, 'proxy must resolve the canonical host at runtime');
+  assert.match(proxy, /response\.headers\.set\("X-Robots-Tag", "noindex, nofollow"\)/, 'proxy must noindex non-canonical hosts at runtime');
+  assert.match(proxy, /www\.\$\{CANONICAL_HOST\}/, 'proxy must redirect the www host to the apex');
+  assert.match(proxy, /NextResponse\.redirect\(url, 308\)/, 'www redirect must be permanent (308)');
 });
 
 test('the build worker pool is capped small so large builders cannot OOM the deploy build', async () => {
