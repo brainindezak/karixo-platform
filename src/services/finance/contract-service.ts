@@ -68,7 +68,8 @@ export async function getDefaultCommissionPolicy(): Promise<{ type: FeePolicy["s
 
 async function resolveStoredPaymentPolicy(
   categoryId?: string | null,
-  serviceId?: string | null
+  serviceId?: string | null,
+  conn: Conn = db
 ): Promise<PaymentPolicy> {
   const filters = [
     eq(paymentPolicies.isActive, true),
@@ -76,7 +77,7 @@ async function resolveStoredPaymentPolicy(
     serviceId ? or(eq(paymentPolicies.serviceId, serviceId), isNull(paymentPolicies.serviceId))! : isNull(paymentPolicies.serviceId),
   ];
 
-  const rows = await db.select().from(paymentPolicies).where(and(...filters)).orderBy(desc(paymentPolicies.version)).limit(50);
+  const rows = await conn.select().from(paymentPolicies).where(and(...filters)).orderBy(desc(paymentPolicies.version)).limit(50);
   const selected = (serviceId ? rows.find((row) => row.serviceId === serviceId) : undefined)
     ?? (categoryId ? rows.find((row) => row.categoryId === categoryId && row.serviceId == null) : undefined)
     ?? rows.find((row) => row.isDefault && row.categoryId == null && row.serviceId == null)
@@ -106,21 +107,29 @@ async function resolveStoredPaymentPolicy(
   };
 }
 
-export async function quoteForOffer(input: {
-  price: number | string;
-  categoryId?: string | null;
-  serviceId?: string | null;
-  specialistId?: string | null;
-}): Promise<{ quote: FeeQuote; policy: PaymentPolicy; feePolicy: FeePolicy }> {
+export async function quoteForOffer(
+  input: {
+    price: number | string;
+    categoryId?: string | null;
+    serviceId?: string | null;
+    specialistId?: string | null;
+  },
+  options?: { enforceMinimum?: boolean; conn?: Conn },
+): Promise<{ quote: FeeQuote; policy: PaymentPolicy; feePolicy: FeePolicy }> {
   const amountMinor = toMinor(input.price);
-  const feePolicy = await resolveStoredFeePolicy(input.categoryId, input.serviceId, input.specialistId);
+  const feePolicy = await resolveStoredFeePolicy(input.categoryId, input.serviceId, input.specialistId, options?.conn);
   // Marketplace offers and direct-booking prices are entered/displayed in
   // Toman. Until those intake paths carry an explicit currency field, an IRR
   // fee policy must not relabel the same integer amount as Rial.
   if (feePolicy.currency !== PLATFORM_CURRENCY) throw new Error("UNSUPPORTED_CONTRACT_CURRENCY");
   const quote = quoteFees(amountMinor, feePolicy);
-  const policy = await resolveStoredPaymentPolicy(input.categoryId, input.serviceId);
-  if (amountMinor < policy.minPaymentMinor) throw new Error("PAYMENT_BELOW_MINIMUM");
+  const policy = await resolveStoredPaymentPolicy(input.categoryId, input.serviceId, options?.conn);
+  // The minimum is an escrow-viability guard for Karixo-collected payments.
+  // v2_direct contracts collect nothing through Karixo (the customer pays
+  // the specialist directly and only the commission is charged later), so
+  // contract creation passes enforceMinimum:false — a legitimately small
+  // offer must never make acceptance fail outright.
+  if (options?.enforceMinimum !== false && amountMinor < policy.minPaymentMinor) throw new Error("PAYMENT_BELOW_MINIMUM");
   return { quote, policy, feePolicy };
 }
 
@@ -136,12 +145,11 @@ export async function createContractFromAcceptance(
     serviceId?: string | null;
   }
 ): Promise<{ contractId: string; quote: FeeQuote; policy: PaymentPolicy }> {
-  const { quote, policy, feePolicy } = await quoteForOffer({
-    price: input.price,
-    categoryId: input.categoryId,
-    serviceId: input.serviceId,
-    specialistId: input.specialistId,
-  });
+  // Serialize contract creation per request inside the caller's transaction
+  // (mirrors the direct-booking path): the check-then-insert below must
+  // never produce a second contract or a duplicate payment plan when two
+  // accepts race. Policy reads run on the same connection/transaction.
+  await conn.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`offer-contract:${input.requestId}`}, 0))`);
 
   const [existing] = await conn
     .select()
@@ -149,11 +157,22 @@ export async function createContractFromAcceptance(
     .where(eq(serviceContracts.requestId, input.requestId))
     .limit(1);
   if (existing) {
+    // Idempotent re-entry: the snapshot quote is authoritative; policy
+    // resolution is informational here and must never fail the return.
+    const policy = await resolveStoredPaymentPolicy(input.categoryId, input.serviceId, conn)
+      .catch(() => resolvePaymentPolicy({ categoryId: input.categoryId }));
     return { contractId: existing.id, quote: quoteFromContractSnapshot(existing), policy };
   }
 
+  const { quote, policy, feePolicy } = await quoteForOffer({
+    price: input.price,
+    categoryId: input.categoryId,
+    serviceId: input.serviceId,
+    specialistId: input.specialistId,
+  }, { conn, enforceMinimum: false });
+
   const id = `ctr_${input.requestId}`;
-  await conn
+  const [created] = await conn
     .insert(serviceContracts)
     .values({
       id,
@@ -198,7 +217,16 @@ export async function createContractFromAcceptance(
       },
       status: "active",
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: serviceContracts.id });
+  if (!created) {
+    // Another transaction won the insert between the check and here; adopt
+    // its contract instead of duplicating the payment plan.
+    const [raced] = await conn.select().from(serviceContracts)
+      .where(eq(serviceContracts.requestId, input.requestId)).limit(1);
+    if (!raced) throw new Error("OFFER_CONTRACT_CREATE_CONFLICT");
+    return { contractId: raced.id, quote: quoteFromContractSnapshot(raced), policy };
+  }
 
   await conn.insert(paymentPlans).values({ contractId: id, mode: policy.paymentMode });
 
@@ -221,14 +249,14 @@ export async function createContractForDirectBooking(
   await conn.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`direct-booking-contract:${input.bookingId}`}, 0))`);
   const [existing] = await conn.select().from(serviceContracts)
     .where(eq(serviceContracts.bookingId, input.bookingId)).limit(1);
-  if (existing) return { contractId: existing.id, quote: quoteFromContractSnapshot(existing), policy: await resolveStoredPaymentPolicy(input.categoryId, input.serviceId) };
+  if (existing) return { contractId: existing.id, quote: quoteFromContractSnapshot(existing), policy: await resolveStoredPaymentPolicy(input.categoryId, input.serviceId, conn) };
 
   const { quote, policy, feePolicy } = await quoteForOffer({
     price: input.price,
     categoryId: input.categoryId,
     serviceId: input.serviceId,
     specialistId: input.specialistId,
-  });
+  }, { conn, enforceMinimum: false });
   const contractId = `ctr_booking_${input.bookingId}`;
   const terms = {
     workflowVersion: "v2_direct",
