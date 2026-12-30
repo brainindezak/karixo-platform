@@ -442,6 +442,13 @@ function exists(rel: string): boolean {
   check("services directory and category pages emit ItemList schema", read("src/app/services/page.tsx").includes("itemListLd") && read("src/app/services/[slug]/page.tsx").includes("itemListLd"));
   const profilePage = read("src/app/specialists/[id]/page.tsx");
   check("indexable profiles emit visible-review and bookable-service lists with place", profilePage.includes("reviewListLd") && profilePage.includes("bookableServiceListLd") && profilePage.includes("loaded.place"));
+  // Host-based noindex must be a RUNTIME decision (proxy sees the real Host):
+  // a build-time CONTEXT-conditional rule in next.config.ts once baked an
+  // unconditional noindex into the production routes-manifest because the
+  // Docker image is built with CONTEXT=deploy-preview.
+  const proxySrc = read("src/proxy.ts");
+  check("no build-time blanket X-Robots rule in next.config; runtime guard lives in proxy", !nextConfig.includes('source: "/:path*"') && proxySrc.includes("PREVIEW_CONTEXTS") && proxySrc.includes("CANONICAL_HOST") && proxySrc.includes('response.headers.set("X-Robots-Tag", "noindex, nofollow")'));
+  check("proxy permanently redirects www to the canonical apex (308)", proxySrc.includes("www.${CANONICAL_HOST}") && proxySrc.includes("NextResponse.redirect(url, 308)"));
 }
 
 console.log(
