@@ -56,7 +56,16 @@ async function main() {
   assert.match(sitemap.body, /^<\?xml[^>]+>\s*<urlset\b/);
   const sitemapUrls = Array.from(sitemap.body.matchAll(/<loc>(.*?)<\/loc>/g), (m) => m[1]);
   assert.equal(new Set(sitemapUrls).size, sitemapUrls.length);
-  assert(sitemapUrls.every((url) => url.startsWith(`${siteOrigin}/`) && !/\/specialists\/|\/api\/|\/admin\//.test(url)));
+  assert(sitemapUrls.every((url) => url.startsWith(`${siteOrigin}/`) && !/\/api\/|\/admin\//.test(url)));
+  // Public specialist profiles that pass the shared indexability gate are
+  // sitemap content; the authenticated directory itself never is.
+  assert(!sitemapUrls.some((url) => url === `${siteOrigin}/specialists` || url === `${siteOrigin}/specialists/`));
+  if (supplied) {
+    assert(sitemapUrls.includes(`${siteOrigin}/specialists/seo_public_profile`), "gated fixture profile must be in the sitemap");
+    for (const hidden of ["seo_suspended_profile", "seo_deleted_profile", "seo_client_profile"]) {
+      assert(!sitemapUrls.some((url) => url.includes(`/specialists/${hidden}`)), `non-public fixture must stay out of the sitemap: ${hidden}`);
+    }
+  }
   const paths = [...Object.values(publicPages).map((p) => p.path), ...CATEGORY_PATHS, ...guideSlugs.map((slug) => `/guides/${slug}`)];
   const supplyPaths = sitemapUrls.filter((url) => url.startsWith(`${siteOrigin}/service/`)).map((url) => new URL(url).pathname);
   if (supplied) for (const suffix of ["", "/tehran", "/tehran/tehran"]) assert(supplyPaths.includes(`/service/home-cleaning${suffix}`));
@@ -129,6 +138,9 @@ async function main() {
   assert.match(robots.body, new RegExp(`Sitemap: ${siteOrigin}/sitemap.xml`));
   for (const path of ["/api/", "/admin/", "/chat/", "/requests/"]) assert(robots.body.includes(`Disallow: ${path}`));
   assert(!/Disallow: \/(?:guides|services|llms\.txt)/.test(robots.body));
+  // The authenticated directory is blocked exactly; public profiles are not.
+  assert(robots.body.includes("Disallow: /specialists$"));
+  assert(!/^Disallow: \/specialists\/$/m.test(robots.body), "specialist profiles must stay crawlable");
   const llms = await read("/llms.txt");
   assert.match(String(llms.headers["content-type"]), /text\/plain/);
   const references = Array.from(llms.body.matchAll(/\]\((https:\/\/[^)]+)\)/g), (match) => match[1]);
@@ -148,12 +160,11 @@ async function main() {
     assert(/noindex/.test(String(response.headers["x-robots-tag"])) || metadata(response.body, "robots").some((tag) => tag.includes("noindex")), path);
     cases.add(path);
   }
-  // Specialist profiles are intentionally customer-only. The server page
-  // guard redirects anonymous visitors to the public login entry before the
-  // profile's not-found check; assert that private boundary, not a public 404.
+  // Unknown specialist ids are public 404s (no subtree login redirect on
+  // the profile route); the not-found page itself is noindex.
   const anonymousSpecialist = await read("/specialists/invalid-test");
-  assert.equal(anonymousSpecialist.status, 307);
-  assert.equal(new URL(anonymousSpecialist.headers.location!, siteOrigin).pathname, "/login");
+  assert.equal(anonymousSpecialist.status, 404);
+  assert(metadata(anonymousSpecialist.body, "robots").some((tag) => tag.includes("noindex")), "/specialists/invalid-test");
   cases.add("/specialists/invalid-test");
   const wrongHost = await read("/guides", "preview.example.invalid");
   assert.match(String(wrongHost.headers["x-robots-tag"]), /noindex/);
@@ -172,9 +183,17 @@ async function main() {
       assert(!sitemapUrls.includes(`${siteOrigin}${path}`), path);
       cases.add(path);
     }
+    // The gated fixture profile is a public server-rendered page now:
+    // anonymous visitors (and crawlers) receive the real profile HTML, and
+    // because it passes the shared indexability gate it is indexable and
+    // listed in the sitemap (asserted above).
     const anonymousPublicSpecialist = await read("/specialists/seo_public_profile");
-    assert.equal(anonymousPublicSpecialist.status, 307);
-    assert.equal(new URL(anonymousPublicSpecialist.headers.location!, siteOrigin).pathname, "/login");
+    assert.equal(anonymousPublicSpecialist.status, 200);
+    assert(anonymousPublicSpecialist.body.includes("آزمایشی"), "fixture profile name must render server-side");
+    assert(metadata(anonymousPublicSpecialist.body, "robots").some((tag) => tag.includes("index") && !tag.includes("noindex")), "/specialists/seo_public_profile robots meta");
+    assert.equal(tags(anonymousPublicSpecialist.body, "h1").length, 1, "profile SSR H1");
+    assert(schema(anonymousPublicSpecialist.body).some((node) => node["@type"] === "Person"), "profile Person JSON-LD");
+    assert(sitemapUrls.includes(`${siteOrigin}/specialists/seo_public_profile`), "indexable fixture profile in sitemap");
     cases.add("/specialists/seo_public_profile");
     // Specialist lookup APIs are customer-only too; unauthenticated SSR
     // smoke probes must not observe fixture profile data.
