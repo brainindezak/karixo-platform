@@ -10,6 +10,8 @@ import {
   services,
   specialistServiceQualifications,
   marketplaceSpecialistAccounts,
+  provinces,
+  cities,
 } from "@/db/schema";
 import { publicCapabilitySummary } from "@/core/specialist/deliveryCapabilities";
 import { isIdentityApproved, buildPublicQualificationSummary } from "@/core/trust/qualification";
@@ -75,7 +77,11 @@ export interface PublicSpecialistProfileData {
  */
 export async function loadPublicSpecialistProfile(
   id: string
-): Promise<{ profile: PublicSpecialistProfileData; indexable: boolean } | null> {
+): Promise<{
+  profile: PublicSpecialistProfileData;
+  indexable: boolean;
+  place: { provinceName: string | null; cityName: string | null };
+} | null> {
   const [row] = await db
     .select({
       id: specialistProfiles.id,
@@ -103,9 +109,15 @@ export async function loadPublicSpecialistProfile(
       hourlyRate: specialistProfiles.hourlyRate,
       workHours: specialistProfiles.workHours,
       trustScore: specialistProfiles.trustScore,
+      // Place names feed ONLY the page's structured data (address/areaServed);
+      // they are not serialized into the profile API payload.
+      provinceName: provinces.name,
+      cityName: cities.name,
     })
     .from(specialistProfiles)
     .innerJoin(marketplaceSpecialistAccounts, eq(specialistProfiles.userId, marketplaceSpecialistAccounts.userId))
+    .leftJoin(provinces, eq(specialistProfiles.provinceId, provinces.id))
+    .leftJoin(cities, eq(specialistProfiles.cityId, cities.id))
     .where(and(eq(specialistProfiles.id, id), ...PUBLIC_SPECIALIST_CONDITIONS))
     .limit(1);
 
@@ -309,5 +321,12 @@ export async function loadPublicSpecialistProfile(
     skills: row.skills,
   });
 
-  return { profile, indexable };
+  return {
+    profile,
+    indexable,
+    place: {
+      provinceName: row.provinceName ?? null,
+      cityName: row.cityName ?? null,
+    },
+  };
 }

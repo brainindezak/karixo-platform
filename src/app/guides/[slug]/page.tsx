@@ -30,7 +30,7 @@ async function getGuide(slug: string) {
     service = null; // keep source-controlled guide content available without the catalog DB
   }
   if (!service) service = { slug, name: slug, categorySlug: null, categoryName: null };
-  const page: PageSeoInput = { path: `/guides/${guide.slug}`, title: `${guide.title} | کاریکسو`, description: guide.answer, dates: guide.dates };
+  const page: PageSeoInput = { path: `/guides/${guide.slug}`, title: `${guide.title} | کاریکسو`, description: guide.answer, dates: guide.dates, dynamicImage: true };
   return { guide, page, service };
 }
 export async function generateMetadata({ params }: Props) {

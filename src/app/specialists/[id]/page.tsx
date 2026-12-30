@@ -7,7 +7,7 @@ import SpecialistProfileLoader from "@/components/specialist/SpecialistProfileLo
 import { InviteSpecialistButton } from "@/components/specialists/InviteSpecialistButton";
 import { loadPublicSpecialistProfile, type PublicSpecialistProfileData } from "@/services/search/specialistProfile";
 import { JsonLd } from "@/components/seo/PageSeo";
-import { specialistLd, breadcrumbLd } from "@/services/seo/jsonLd";
+import { specialistLd, breadcrumbLd, reviewListLd, bookableServiceListLd } from "@/services/seo/jsonLd";
 import { siteOrigin } from "@/services/seo/site";
 
 // Public specialist profile — server-rendered so crawlers (and guests) see
@@ -96,12 +96,16 @@ export default async function SpecialistProfilePage({ params }: { params: Promis
             url,
             bio: p.bio ?? "",
             jobTitle: p.skills[0] ?? "متخصص",
+            cityName: loaded.place.cityName,
+            provinceName: loaded.place.provinceName,
             includeRating: p.totalReviews > 0,
             rating: p.rating ?? undefined,
             reviewCount: p.totalReviews,
           }).map((data, i) => (
             <JsonLd key={i} data={data} />
           ))}
+          {p.reviews.length > 0 && <JsonLd data={reviewListLd(p.reviews)} />}
+          {p.bookableServices.length > 0 && <JsonLd data={bookableServiceListLd(p.bookableServices)} />}
           <JsonLd
             data={breadcrumbLd([
               { name: "خانه", url: `${siteOrigin}/` },

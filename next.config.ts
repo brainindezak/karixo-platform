@@ -69,13 +69,16 @@ const nextConfig: NextConfig = {
     // in the root layout from live DB state on every request. The default
     // client Router Cache would serve previously-rendered pages on soft
     // navigation WITHOUT re-running that check, letting a newly-locked
-    // specialist view protected content until a hard refresh. Zero
-    // staleTimes forces every navigation back to the server, so the lock
+    // specialist view protected content until a hard refresh. dynamic: 0
+    // forces every dynamic navigation back to the server, so the lock
     // (and its release the moment a verified Zibal payment settles) always
     // reflects current PostgreSQL state — never a stale page payload.
+    // (the static stale time must be >= 30 in Next, so a static zero is
+    // invalid config that only produced a warning; the app is
+    // force-dynamic at the root, making dynamic: 0 the operative
+    // freshness guarantee.)
     staleTimes: {
       dynamic: 0,
-      static: 0,
     },
     optimizePackageImports: [
       "framer-motion",

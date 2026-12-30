@@ -137,7 +137,7 @@ async function main() {
     const nextConfigSrc = readFileSync(join(process.cwd(), "next.config.ts"), "utf8");
     check(
       "router cache disabled so soft navigation re-checks the lock server-side",
-      /staleTimes:\s*\{[^}]*dynamic:\s*0[^}]*static:\s*0/.test(nextConfigSrc)
+      /staleTimes:\s*\{\s*dynamic:\s*0/.test(nextConfigSrc) && !/static:\s*0/.test(nextConfigSrc)
     );
 
     check("client CAN enter client path", canRoleAccessPath("client", "/client/dashboard"));
