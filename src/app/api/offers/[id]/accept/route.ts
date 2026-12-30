@@ -7,6 +7,7 @@ import { createNotification } from "../../../_lib/notify";
 import { logActivity } from "../../../_lib/activity";
 import { requireCallerUser } from "../../../_lib/slice";
 import { runWithRlsUserIdentity } from "@/db/rls-identity";
+import { safeDbErrorDetail } from "@/core/observability/error-code";
 
 export async function POST(
   req: NextRequest,
@@ -228,36 +229,81 @@ export async function POST(
           { status: 409 }
         );
       case "ok":
-        // Notify the accepted specialist (non-fatal).
-        const [specProfile] = await db
-          .select({ userId: specialistProfiles.userId })
-          .from(specialistProfiles)
-          .where(eq(specialistProfiles.id, result.specialistId))
-          .limit(1);
-        if (specProfile) {
-          await createNotification({
-            userId: specProfile.userId,
-            actorUserId: auth.callerUser.user.id,
-            operation: "offer_event",
-            type: "offer",
-            title: "پیشنهاد شما پذیرفته شد",
-            body: "مشتری پیشنهاد شما را پذیرفت و قرارداد خدمت ثبت شد. پروژه در فضای کاری شما فعال است؛ شروع خدمت از همین‌جا انجام می‌شود.",
-            link: `/specialist/projects`,
+        // Notify the accepted specialist + audit the acceptance. Both are
+        // best-effort: the transaction already committed, so a side-effect
+        // failure must never be reported to the customer as a failed accept.
+        try {
+          const [specProfile] = await db
+            .select({ userId: specialistProfiles.userId })
+            .from(specialistProfiles)
+            .where(eq(specialistProfiles.id, result.specialistId))
+            .limit(1);
+          if (specProfile) {
+            await createNotification({
+              userId: specProfile.userId,
+              actorUserId: auth.callerUser.user.id,
+              operation: "offer_event",
+              type: "offer",
+              title: "پیشنهاد شما پذیرفته شد",
+              body: "مشتری پیشنهاد شما را پذیرفت و قرارداد خدمت ثبت شد. پروژه در فضای کاری شما فعال است؛ شروع خدمت از همین‌جا انجام می‌شود.",
+              link: `/specialist/projects`,
+            });
+          }
+          await logActivity({
+            userId: auth.callerUser.user.id,
+            action: "offer_accepted",
+            entityType: "offer",
+            entityId: result.offerId,
           });
+        } catch (sideEffectErr) {
+          const { sqlstate, detail } = safeDbErrorDetail(sideEffectErr);
+          console.error("[offers/accept] post-commit side effect failed", { sqlstate, detail: detail || undefined });
         }
-        await logActivity({
-          userId: auth.callerUser.user.id,
-          action: "offer_accepted",
-          entityType: "offer",
-          entityId: result.offerId,
-        });
         return NextResponse.json({
           success: true,
           message: "پیشنهاد پذیرفته شد. پروژه در فضای کاری مشترک فعال شد؛ پرداخت مبلغ خدمت مستقیماً با متخصص است و نیازی به پرداخت در کاریکسو نیست.",
           data: { offerId: result.offerId, status: "accepted", nextStep: "workspace" },
         });
     }
-  } catch {
+  } catch (err) {
+    // Never hide the root failure behind ACCEPT_ERROR and never log raw
+    // error text (it can embed SQL/bound values): emit only the redacted
+    // SQLSTATE/detail plus our own stable business codes, then map known
+    // contract-creation refusals to honest 4xx responses.
+    const businessCode = err instanceof Error ? err.message : "";
+    const { sqlstate, detail } = safeDbErrorDetail(err);
+    const knownBusiness = ["PAYMENT_BELOW_MINIMUM", "UNSUPPORTED_PAYMENT_MODE", "UNSUPPORTED_CONTRACT_CURRENCY", "OFFER_CONTRACT_CREATE_CONFLICT"].includes(businessCode);
+    console.error("[offers/accept] failed", {
+      sqlstate,
+      business: knownBusiness ? businessCode : undefined,
+      detail: detail || undefined,
+    });
+    if (businessCode === "PAYMENT_BELOW_MINIMUM") {
+      return NextResponse.json(
+        { error: "PAYMENT_BELOW_MINIMUM", message: "مبلغ این پیشنهاد کمتر از حداقل مبلغ مجاز برای ثبت قرارداد است" },
+        { status: 422 }
+      );
+    }
+    if (businessCode === "UNSUPPORTED_PAYMENT_MODE") {
+      return NextResponse.json(
+        { error: "UNSUPPORTED_PAYMENT_MODE", message: "روش پرداخت این خدمت در حال حاضر پشتیبانی نمی‌شود" },
+        { status: 422 }
+      );
+    }
+    if (businessCode === "UNSUPPORTED_CONTRACT_CURRENCY") {
+      return NextResponse.json(
+        { error: "UNSUPPORTED_CONTRACT_CURRENCY", message: "واحد پول این پیشنهاد با تنظیمات قرارداد سازگار نیست" },
+        { status: 422 }
+      );
+    }
+    // Unique-violation / serialization leftovers after the retry: a racing
+    // accept/cancel won — report a clean conflict, not a server error.
+    if (businessCode === "OFFER_CONTRACT_CREATE_CONFLICT" || sqlstate === "23505" || sqlstate === "40P01") {
+      return NextResponse.json(
+        { error: "REQUEST_STATE_CONFLICT", message: "وضعیت درخواست در حال تغییر است؛ لطفاً دوباره تلاش کنید" },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { error: "ACCEPT_ERROR", message: "خطا در پذیرش پیشنهاد" },
       { status: 500 }
