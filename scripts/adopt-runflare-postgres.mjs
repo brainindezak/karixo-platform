@@ -107,12 +107,38 @@ const postBaselineColumnGrants = [
   {
     table: "specialist_personnel_photos",
     privilege: "INSERT",
-    columns: ["id", "specialist_id", "file_id", "status", "reviewed_by", "rejection_reason", "reviewed_at", "submitted_at", "created_at"],
+    // 0126 added photo_kind after 0121; 0145 grants INSERT(photo_kind).
+    columns: ["id", "specialist_id", "file_id", "photo_kind", "status", "reviewed_by", "rejection_reason", "reviewed_at", "submitted_at", "created_at"],
   },
   {
     table: "specialist_personnel_photos",
     privilege: "UPDATE",
     columns: ["status", "reviewed_by", "rejection_reason", "reviewed_at"],
+  },
+  {
+    // 0080 owner-only private profile columns + 0145 professional trust columns.
+    table: "specialist_private_profiles",
+    privilege: "SELECT",
+    columns: [
+      "specialist_id", "address", "onboarding_state", "profile_completion_score", "last_verification_at",
+      "professional_trust_score", "professional_trust_breakdown", "professional_trust_updated_at",
+    ],
+  },
+  {
+    table: "specialist_private_profiles",
+    privilege: "INSERT",
+    columns: [
+      "specialist_id", "address", "onboarding_state",
+      "professional_trust_score", "professional_trust_breakdown", "professional_trust_updated_at", "updated_at",
+    ],
+  },
+  {
+    table: "specialist_private_profiles",
+    privilege: "UPDATE",
+    columns: [
+      "address", "national_code", "birth_date", "onboarding_state", "updated_at",
+      "professional_trust_score", "professional_trust_breakdown", "professional_trust_updated_at",
+    ],
   },
 ];
 

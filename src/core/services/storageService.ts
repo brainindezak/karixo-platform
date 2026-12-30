@@ -2,6 +2,7 @@
 // File upload and storage abstraction. Uses mock in dev, cloud in production.
 
 import { apiService } from "./apiService";
+import { friendlyUploadFailure, UPLOAD_NETWORK_ERROR } from "@/core/utils/upload-error";
 import { validateUploadFile } from "@/services/storage/file-limits";
 
 
@@ -47,19 +48,28 @@ class StorageService {
         body: formData,
       });
 
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "خطا در بارگذاری فایل");
+      // The API wraps success in `data`, and gateways may answer with HTML or
+      // an empty body (405/502/503/504). Never parse blindly or show raw codes.
+      const body = await res.json().catch(() => null) as {
+        success?: boolean; message?: string; error?: string; data?: { url?: string };
+      } | null;
+      if (!res.ok || !body?.success || typeof body.data?.url !== "string") {
+        return {
+          success: false,
+          error: friendlyUploadFailure(res.status, body?.message, body?.error),
+        };
+      }
 
       return {
         success: true,
-        url: data.url,
-        fileName: data.fileName,
+        url: body.data.url,
+        fileName: file.name,
         fileSize: file.size,
       };
-    } catch (err: unknown) {
+    } catch {
       return {
         success: false,
-        error: err instanceof Error ? err.message : "خطا در بارگذاری فایل",
+        error: UPLOAD_NETWORK_ERROR,
       };
     }
   }

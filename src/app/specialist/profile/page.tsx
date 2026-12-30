@@ -38,7 +38,8 @@ import { deriveIdentityState, identityStateBadgeVariant, identityStateLabelFa } 
 import { useCurrentUser, broadcastAuthChange } from "@/core/hooks/useCurrentUser";
 import { authHeaders } from "@/components/auth/session";
 import { formatJalaliDate, formatToman } from "@/core/utils/jalali";
-import { processImage, uploadImage, uploadImageDetailed } from "@/core/utils/image";
+import { processImage, uploadImageDetailed } from "@/core/utils/image";
+import { friendlyUploadFailure } from "@/core/utils/upload-error";
 import { playClickTick, playSuccessChime } from "@/core/sound/soundEngine";
 
 interface SpecialistProfile {
@@ -238,7 +239,13 @@ export default function SpecialistProfilePage() {
     playClickTick();
     let pendingKept = false;
     try {
-      const processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
+      let processed: Awaited<ReturnType<typeof processImage>>;
+      try {
+        processed = await processImage(file, { maxDimension: 512, quality: 0.82 });
+      } catch (cause) {
+        showToast("error", cause instanceof Error && cause.message ? cause.message : "فایل تصویر معتبر نیست");
+        return;
+      }
       setAvatarPreview(processed.url);
       // Specialist photos publish only after trust-center review: stage the
       // upload privately (folder "avatar") and submit it as a pending
@@ -255,8 +262,8 @@ export default function SpecialistProfilePage() {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ fileUrl: staged.url, photoKind: "profile" }),
       });
-      const data = await res.json().catch(() => null);
-      if (res.ok) {
+      const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+      if (res.ok && data?.success) {
         pendingKept = true;
         setAvatarPending(true);
         playSuccessChime();
@@ -265,14 +272,14 @@ export default function SpecialistProfilePage() {
         // so the preview survives a reload exactly as the server sees it.
         await loadPersonnelPhotoState();
       } else {
-        showToast("error", data?.message || "ثبت عکس پروفایل انجام نشد");
+        showToast("error", friendlyUploadFailure(res.status, data?.message));
         // A refusal such as PHOTO_REVIEW_PENDING means an earlier photo is
         // already queued — show that pending photo instead of nothing.
         // Keep the finally-block from clearing the restored preview.
         if ((await loadPersonnelPhotoState()) === "pending") pendingKept = true;
       }
-    } catch (error) {
-      showToast("error", error instanceof Error && error.message ? error.message : "فایل تصویر معتبر نیست");
+    } catch {
+      showToast("error", "ارتباط با سرور برقرار نشد؛ اتصال اینترنت را بررسی و دوباره تلاش کنید");
     } finally {
       setAvatarUploading(false);
       if (!pendingKept) setAvatarPreview(null);
@@ -288,7 +295,8 @@ export default function SpecialistProfilePage() {
         headers: { "Content-Type": "application/json", ...authHeaders() },
         body: JSON.stringify({ avatarUrl: null }),
       });
-      if (res.ok) {
+      const data = await res.json().catch(() => null) as { success?: boolean; message?: string } | null;
+      if (res.ok && data?.success === true) {
         setAvatar(null);
         setAvatarPreview(null);
         setAvatarPending(false);
@@ -307,7 +315,7 @@ export default function SpecialistProfilePage() {
           /* non-fatal */
         }
       } else {
-        showToast("error", "خطا در حذف تصویر");
+        showToast("error", data?.message || "حذف تصویر انجام نشد؛ دوباره تلاش کنید");
       }
     } catch {
       showToast("error", "خطا در ارتباط با سرور");

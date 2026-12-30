@@ -1577,6 +1577,282 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>tx.execute(sql`
       UPDATE public.specialist_personnel_photos SET status='approved',reviewed_by='rls-chat-admin',reviewed_at=clock_timestamp()
       WHERE id=${chatPhotoId}`));
+
+    // Migration 0145: profile-photo staging is a private avatars-bucket lane,
+    // bound to a kind='profile' personnel photo; approval promotes only the
+    // exact reviewed file, and the trust-center columns are grant-covered.
+    const {rows:[profilePhotoAcl]}=await admin.query(`SELECT
+      has_table_privilege('karixo_runtime','public.stored_files','UPDATE') AS stored_files_table_update,
+      has_column_privilege('karixo_runtime','public.stored_files','visibility','UPDATE') AS stored_files_visibility_update,
+      has_column_privilege('karixo_runtime','public.stored_files','object_key','UPDATE') AS stored_files_object_key_update,
+      has_table_privilege('karixo_runtime','public.specialist_private_profiles','UPDATE') AS private_table_update,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','commission_rate','SELECT') AS private_finance_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_score','SELECT') AS trust_score_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_breakdown','SELECT') AS trust_breakdown_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_updated_at','SELECT') AS trust_updated_select,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_score','INSERT') AS trust_score_insert,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_breakdown','INSERT') AS trust_breakdown_insert,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_updated_at','INSERT') AS trust_updated_insert,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_score','UPDATE') AS trust_score_update,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_breakdown','UPDATE') AS trust_breakdown_update,
+      has_column_privilege('karixo_runtime','public.specialist_private_profiles','professional_trust_updated_at','UPDATE') AS trust_updated_update,
+      has_column_privilege('karixo_runtime','public.specialist_personnel_photos','photo_kind','INSERT') AS photo_kind_insert,
+      has_column_privilege('karixo_runtime','public.specialist_personnel_photos','photo_kind','UPDATE') AS photo_kind_update,
+      has_column_privilege('karixo_backend_api','public.specialist_personnel_photos','photo_kind','INSERT') AS backend_photo_kind_insert,
+      has_column_privilege('karixo_backend_api','public.specialist_private_profiles','professional_trust_score','UPDATE') AS backend_trust_update,
+      has_column_privilege('karixo_backend_api','public.stored_files','visibility','UPDATE') AS backend_visibility_update,
+      has_function_privilege('karixo_runtime','public.karixo_rls_profile_photo_bound(uuid,text)','EXECUTE') AS bound_exec,
+      has_function_privilege('karixo_runtime','public.karixo_rls_profile_photo_approved(uuid,text,text,text,text,integer,text)','EXECUTE') AS approved_exec,
+      has_function_privilege('karixo_runtime','public.karixo_rls_profile_photo_metadata_intact(uuid,text,text,text,text,integer,text)','EXECUTE') AS metadata_exec,
+      has_function_privilege('karixo_backend_api','public.karixo_rls_profile_photo_bound(uuid,text)','EXECUTE') AS backend_bound_exec,
+      has_function_privilege('karixo_backend_api','public.karixo_rls_profile_photo_approved(uuid,text,text,text,text,integer,text)','EXECUTE') AS backend_approved_exec,
+      has_function_privilege('karixo_backend_api','public.karixo_rls_profile_photo_metadata_intact(uuid,text,text,text,text,integer,text)','EXECUTE') AS backend_metadata_exec,
+      has_function_privilege('authenticated','public.karixo_rls_profile_photo_bound(uuid,text)','EXECUTE') AS auth_bound_exec,
+      has_function_privilege('authenticated','public.karixo_rls_profile_photo_approved(uuid,text,text,text,text,integer,text)','EXECUTE') AS auth_approved_exec,
+      has_function_privilege('authenticated','public.karixo_rls_profile_photo_metadata_intact(uuid,text,text,text,text,integer,text)','EXECUTE') AS auth_metadata_exec`);
+    assert.deepEqual(profilePhotoAcl, {
+      stored_files_table_update:false, stored_files_visibility_update:true, stored_files_object_key_update:false,
+      private_table_update:false, private_finance_select:false,
+      trust_score_select:true, trust_breakdown_select:true, trust_updated_select:true,
+      trust_score_insert:true, trust_breakdown_insert:true, trust_updated_insert:true,
+      trust_score_update:true, trust_breakdown_update:true, trust_updated_update:true,
+      photo_kind_insert:true, photo_kind_update:false,
+      backend_photo_kind_insert:true, backend_trust_update:true, backend_visibility_update:true,
+      bound_exec:true, approved_exec:true, metadata_exec:true,
+      backend_bound_exec:true, backend_approved_exec:true, backend_metadata_exec:true,
+      auth_bound_exec:false, auth_approved_exec:false, auth_metadata_exec:false,
+    }, 'profile-photo promotion is column-scoped and helpers stay unavailable to browser roles');
+    const profilePhotoId = crypto.randomUUID();
+    const profilePhotoObjectKey = `avatars/${crypto.randomUUID()}.webp`;
+    const stagedAvatar = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ('rls-chat-b','avatars',${profilePhotoObjectKey},'avatars','image/webp',2048,'private')
+      RETURNING id`));
+    const profilePhotoFileId = stagedAvatar.rows[0].id;
+    assert.ok(profilePhotoFileId, 'active specialist can stage a private avatars-bucket profile-photo upload');
+    assert.equal((await runtime.query('SELECT id FROM public.stored_files WHERE id=$1',[profilePhotoFileId])).rowCount,0,
+      'staged private profile photo is not publicly readable before approval');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>
+      tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${profilePhotoFileId}`))).rowCount,1,
+      'upload owner can read their own staged private profile photo');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>
+      tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${profilePhotoFileId}`))).rowCount,0,
+      'an unbound avatar upload is not staff-readable before the profile photo record exists');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerB},tx=>
+      tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${profilePhotoFileId}`))).rowCount,0,
+      'another specialist cannot read a staged private profile photo');
+    for (const [label, bucket, folder, contentType, byteSize, visibility, owner] of [
+      ['folder', 'avatars', 'portfolio', 'image/png', 100, 'private', 'rls-chat-b'],
+      ['mime', 'avatars', 'avatars', 'image/svg+xml', 100, 'private', 'rls-chat-b'],
+      ['size', 'avatars', 'avatars', 'image/png', 5242881, 'private', 'rls-chat-b'],
+      ['zero', 'avatars', 'avatars', 'image/png', 0, 'private', 'rls-chat-b'],
+      ['public', 'avatars', 'avatars', 'image/png', 100, 'public', 'rls-chat-b'],
+      ['owner', 'avatars', 'avatars', 'image/png', 100, 'private', docOwnerB],
+    ]) {
+      await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+        INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+        VALUES (${owner},${bucket},${`avatars/invalid-${crypto.randomUUID()}.png`},${folder},${contentType},${byteSize},${visibility})`)),
+        error=>(error.cause?.code??error.code)==='42501', `private avatar staging rejects invalid ${label}`);
+    }
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-a'},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES ('rls-chat-a','avatars',${`avatars/${crypto.randomUUID()}.png`},'avatars','image/png',100,'private')`)),
+      error=>(error.cause?.code??error.code)==='42501', 'client accounts cannot open the private specialist avatar lane');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_personnel_photos(id,specialist_id,file_id,photo_kind,status)
+      VALUES (${crypto.randomUUID()},'rls-chat-specialist-b',${profilePhotoFileId},'personal','pending')`)),
+      error=>(error.cause?.code??error.code)==='42501', 'personal photo kind cannot reference an avatars-bucket profile upload');
+    const profilePhotoInsert = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_personnel_photos(id,specialist_id,file_id,photo_kind,status)
+      VALUES (${profilePhotoId},'rls-chat-specialist-b',${profilePhotoFileId},'profile','pending')
+      RETURNING photo_kind,status,reviewed_by`));
+    assert.deepEqual(profilePhotoInsert.rows[0], {photo_kind:'profile',status:'pending',reviewed_by:null},
+      'photo_kind INSERT grant and kind-branched policy persist a pending profile photo alongside an approved personal photo');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>
+      tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${profilePhotoFileId}`))).rowCount,1,
+      'verify-permission staff can read a private profile photo bound for review');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>
+      tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${profilePhotoFileId}`))).rowCount,0,
+      'staff without verification permission cannot read the staged profile photo');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>
+      tx.execute(sql`SELECT id FROM public.specialist_personnel_photos WHERE id=${profilePhotoId}`))).rowCount,1,
+      'verify-permission staff see the pending profile-photo review record');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-support'},tx=>
+      tx.execute(sql`SELECT id FROM public.specialist_personnel_photos WHERE id=${profilePhotoId}`))).rowCount,0,
+      'support staff without verification permission cannot inspect profile-photo submissions');
+    const ownerPromotion = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      UPDATE public.stored_files SET visibility='public' WHERE id=${profilePhotoFileId} RETURNING id`));
+    assert.equal(ownerPromotion.rowCount,0, 'owner cannot self-promote a staged profile photo');
+    const prematurePromotion = await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>tx.execute(sql`
+      UPDATE public.stored_files SET visibility='public' WHERE id=${profilePhotoFileId} RETURNING id`));
+    assert.equal(prematurePromotion.rowCount,0, 'staff cannot publish an unapproved profile photo');
+    assert.equal((await runtime.query('SELECT id FROM public.stored_files WHERE id=$1',[profilePhotoFileId])).rowCount,0,
+      'failed premature promotion leaves the profile photo private');
+    assert.equal((await runtime.query(
+      `SELECT public.karixo_rls_profile_photo_metadata_intact($1,'rls-chat-b','avatars','avatars','image/webp',2048,$2) AS intact`,
+      [profilePhotoFileId,profilePhotoObjectKey])).rows[0].intact,true,
+      'metadata helper accepts the unchanged staged row snapshot');
+    assert.equal((await runtime.query(
+      `SELECT public.karixo_rls_profile_photo_metadata_intact($1,'rls-chat-b','avatars','avatars','image/webp',2048,$2) AS intact`,
+      [profilePhotoFileId,'avatars/tampered.webp'])).rows[0].intact,false,
+      'metadata helper rejects a promotion that mutates object_key');
+    // Adoption databases grant table-wide UPDATE on stored_files (0062
+    // baseline bridge). Emulate that here to prove the promotion policy itself
+    // blocks metadata mutation even when column privileges would allow it.
+    await admin.query('GRANT UPDATE ON public.stored_files TO karixo_runtime');
+    try {
+      await withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},async tx=>{
+        const reviewed=await tx.execute(sql`UPDATE public.specialist_personnel_photos
+          SET status='approved',reviewed_by='rls-chat-admin',reviewed_at=clock_timestamp()
+          WHERE id=${profilePhotoId} AND status='pending' RETURNING status`);
+        assert.equal(reviewed.rowCount,1, 'verify-permission staff can approve the pending profile photo');
+        await tx.execute(sql`SAVEPOINT tampered_profile_photo_promotion`);
+        await assert.rejects(tx.execute(sql`UPDATE public.stored_files
+          SET visibility='public',object_key='avatars/tampered.webp'
+          WHERE id=${profilePhotoFileId} AND bucket='avatars' RETURNING visibility`),
+          error=>(error.cause?.code??error.code)==='42501',
+          'table-wide UPDATE cannot smuggle an object_key change through the promotion policy');
+        await tx.execute(sql`ROLLBACK TO SAVEPOINT tampered_profile_photo_promotion`);
+        const stillPrivate=await tx.execute(sql`SELECT visibility,object_key FROM public.stored_files WHERE id=${profilePhotoFileId}`);
+        assert.deepEqual(stillPrivate.rows[0],{visibility:'private',object_key:profilePhotoObjectKey},
+          'rejected metadata-mutating promotion leaves the staged row untouched');
+        const promoted=await tx.execute(sql`UPDATE public.stored_files
+          SET visibility='public' WHERE id=${profilePhotoFileId} AND bucket='avatars' RETURNING visibility`);
+        assert.equal(promoted.rowCount,1, 'approval transaction promotes the exact bound profile photo');
+        assert.equal(promoted.rows[0].visibility,'public');
+      });
+    } finally {
+      await admin.query('REVOKE UPDATE ON public.stored_files FROM karixo_runtime');
+    }
+    assert.deepEqual((await runtime.query('SELECT id,visibility FROM public.stored_files WHERE id=$1',[profilePhotoFileId])).rows,
+      [{id:profilePhotoFileId,visibility:'public'}], 'approved profile photo becomes anonymously readable public media');
+    assert.equal((await runtime.query(
+      `SELECT public.karixo_rls_profile_photo_approved($1,'rls-chat-b','avatars','avatars','image/webp',2048,'public') AS approved`,
+      [profilePhotoFileId])).rows[0].approved,true,
+      'approved bound profile photo helper returns true for the promoted public row values');
+    assert.equal((await runtime.query(
+      `SELECT public.karixo_rls_profile_photo_approved($1,'rls-chat-b','avatars','avatars','image/webp',2048,'private') AS approved`,
+      [profilePhotoFileId])).rows[0].approved,false,
+      'helper rejects a private row even when the photo is approved');
+    assert.equal((await runtime.query(
+      `SELECT public.karixo_rls_profile_photo_approved($1,'rls-chat-b','avatars','portfolio','image/webp',2048,'public') AS approved`,
+      [profilePhotoFileId])).rows[0].approved,false,
+      'helper rejects non-avatar folders');
+    assert.equal((await runtime.query(
+      `SELECT public.karixo_rls_profile_photo_approved($1,$2,'avatars','avatars','image/png',125,'public') AS approved`,
+      [publicFileA,docOwnerA])).rows[0].approved,false,
+      'historical unapproved public specialist avatar helper returns false');
+    assert.equal((await runtime.query('SELECT id FROM public.stored_files WHERE id=$1',[publicFileA])).rowCount,0,
+      'restrictive select guard keeps an unapproved public specialist avatar hidden');
+    assert.equal((await withRlsUserTransaction(database,{kind:'user',subject:docOwnerA},tx=>
+      tx.execute(sql`SELECT id FROM public.stored_files WHERE id=${publicFileA}`))).rowCount,0,
+      'even the unapproved avatar owner cannot read the historical public row');
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-admin'},tx=>tx.execute(sql`
+      UPDATE public.stored_files SET object_key='avatars/tampered.webp' WHERE id=${profilePhotoFileId}`)),
+      error=>(error.cause?.code??error.code)==='42501' || /permission denied/i.test(error.cause?.message??error.message),
+      'staff can promote only visibility, never stored object metadata');
+    const upsertTrustScore = (score) => withRlsUserTransaction(database,{kind:'user',subject:'rls-chat-b'},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_private_profiles
+        (specialist_id,professional_trust_score,professional_trust_breakdown,professional_trust_updated_at,updated_at)
+      VALUES ('rls-chat-specialist-b',${score},${JSON.stringify({score})}::jsonb,clock_timestamp(),clock_timestamp())
+      ON CONFLICT (specialist_id) DO UPDATE SET
+        professional_trust_score=EXCLUDED.professional_trust_score,
+        professional_trust_breakdown=EXCLUDED.professional_trust_breakdown,
+        professional_trust_updated_at=EXCLUDED.professional_trust_updated_at,
+        updated_at=clock_timestamp()
+      RETURNING professional_trust_score,professional_trust_breakdown`));
+    // Match Drizzle's onConflictDoUpdate({ set: { updatedAt: new Date() } }):
+    // updated_at is assigned a bound timestamp rather than EXCLUDED.updated_at,
+    // since SELECT(updated_at) is intentionally not granted to runtime.
+    assert.equal((await upsertTrustScore(10)).rows[0].professional_trust_score,10,
+      'professional trust columns accept owner-scoped INSERT ... ON CONFLICT');
+    const trustRecomputed = await upsertTrustScore(25);
+    assert.equal(trustRecomputed.rows[0].professional_trust_score,25,
+      'professional trust columns accept the conflict UPDATE path');
+    assert.deepEqual(trustRecomputed.rows[0].professional_trust_breakdown,{score:25});
+
+    // Backend role parity: the 0145 mirrors exist as restrictive/kind-aware
+    // policies and the backend role can stage a profile photo, while still
+    // being unable to publish an unreviewed public specialist avatar.
+    const {rows:profilePhotoPolicies}=await admin.query(`SELECT policyname,permissive,roles::text AS roles,
+      coalesce(qual,'') AS qual,coalesce(with_check,'') AS with_check
+      FROM pg_policies WHERE schemaname='public' AND tablename IN ('stored_files','specialist_personnel_photos')
+        AND policyname = ANY($1::text[]) ORDER BY policyname`,
+      [['karixo_stored_files_private_avatar_insert','karixo_stored_files_private_avatar_insert_backend',
+        'karixo_stored_files_profile_photo_approve','karixo_stored_files_profile_photo_approve_backend',
+        'karixo_specialist_avatar_public_select_guard','karixo_specialist_avatar_backend_public_select_guard',
+        'karixo_specialist_avatar_backend_public_insert_guard','karixo_specialist_personnel_photos_backend_insert']]);
+    const profilePhotoPolicyMap=new Map(profilePhotoPolicies.map(row=>[row.policyname,row]));
+    for (const name of ['karixo_stored_files_private_avatar_insert','karixo_stored_files_private_avatar_insert_backend',
+      'karixo_stored_files_profile_photo_approve','karixo_stored_files_profile_photo_approve_backend',
+      'karixo_specialist_avatar_public_select_guard','karixo_specialist_avatar_backend_public_select_guard',
+      'karixo_specialist_avatar_backend_public_insert_guard','karixo_specialist_personnel_photos_backend_insert']) {
+      assert.ok(profilePhotoPolicyMap.has(name), `${name} exists after 0145`);
+    }
+    assert.match(profilePhotoPolicyMap.get('karixo_specialist_avatar_public_select_guard').qual,
+      /karixo_rls_profile_photo_approved/,'runtime avatar publication guard admits only approved bound photos');
+    assert.equal(profilePhotoPolicyMap.get('karixo_specialist_avatar_backend_public_select_guard').permissive,'RESTRICTIVE',
+      'backend avatar publication select guard is restrictive');
+    assert.match(profilePhotoPolicyMap.get('karixo_specialist_avatar_backend_public_select_guard').qual,
+      /karixo_rls_profile_photo_approved/,'backend avatar publication guard admits only approved bound photos');
+    assert.match(profilePhotoPolicyMap.get('karixo_stored_files_profile_photo_approve').with_check,
+      /karixo_rls_profile_photo_metadata_intact/,'runtime promotion policy pins all non-visibility metadata');
+    assert.match(profilePhotoPolicyMap.get('karixo_stored_files_profile_photo_approve_backend').with_check,
+      /karixo_rls_profile_photo_metadata_intact/,'backend promotion policy pins all non-visibility metadata');
+    const backendPhotoInsertPolicy=profilePhotoPolicyMap.get('karixo_specialist_personnel_photos_backend_insert');
+    assert.match(backendPhotoInsertPolicy.with_check,/photo_kind/,'backend personnel-photo policy is kind-branched');
+    assert.doesNotMatch(backendPhotoInsertPolicy.with_check,/specialist_onboarding_identity/,
+      'backend personnel-photo policy no longer requires optional identity evidence');
+    assert.equal(profilePhotoInsert.rows[0].photo_kind,'profile');
+
+    const unverifiedPhotoUser=`rls-photo-user-${crypto.randomUUID()}`;
+    const unverifiedPhotoSpecialist=`rls-photo-specialist-${crypto.randomUUID()}`;
+    const unverifiedPhotoId=crypto.randomUUID();
+    const unverifiedPhotoFileId=crypto.randomUUID();
+    await admin.query(`INSERT INTO public.users(id,phone,role,is_active) VALUES ($1,$2,'specialist',true)`,
+      [unverifiedPhotoUser,`0999${crypto.randomInt(1000000,9999999)}`]);
+    await admin.query(`INSERT INTO public.specialist_profiles(id,user_id) VALUES ($1,$2)`,
+      [unverifiedPhotoSpecialist,unverifiedPhotoUser]);
+    await admin.query(`INSERT INTO public.specialist_services(specialist_id,service_id,is_active)
+      VALUES ($1,'rls-chat-service',true)`,[unverifiedPhotoSpecialist]);
+    await admin.query(`INSERT INTO public.service_booking_configs(specialist_id,service_id,delivery_modes,is_active)
+      VALUES ($1,'rls-chat-service','["in_person"]'::jsonb,true)`,[unverifiedPhotoSpecialist]);
+    if (backendRoleExists.rowCount) {
+      await admin.query('BEGIN');
+      try {
+        await admin.query('SET LOCAL ROLE karixo_backend_api');
+        const xid=(await admin.query('SELECT txid_current()::text AS xid')).rows[0].xid;
+        const proof=signRlsUserIdentity({kind:'user',subject:unverifiedPhotoUser},xid);
+        await admin.query('SELECT public.karixo_rls_set_user_identity($1,$2,$3::uuid,$4::bigint,$5)',
+          [proof.subject,proof.issuedAt,proof.nonce,proof.transactionId,proof.signature]);
+        const backendFileId=crypto.randomUUID();
+        await admin.query(`INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+          VALUES ($1,$2,'avatars',$3,'avatars','image/jpeg',2048,'private')`,
+          [backendFileId,unverifiedPhotoUser,`avatars/backend-${backendFileId}.jpg`]);
+        const backendPhoto=await admin.query(`INSERT INTO public.specialist_personnel_photos(specialist_id,file_id,photo_kind,status)
+          VALUES ($1,$2,'profile','pending') RETURNING photo_kind,status`,[unverifiedPhotoSpecialist,backendFileId]);
+        assert.deepEqual(backendPhoto.rows[0],{photo_kind:'profile',status:'pending'},
+          'backend mirror stages a profile photo for a service-ready specialist without identity evidence');
+        await assert.rejects(admin.query(`INSERT INTO public.stored_files(owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+          VALUES ($1,'avatars',$2,'avatars','image/png',2048,'public')`,
+          [unverifiedPhotoUser,`avatars/backend-public-${crypto.randomUUID()}.png`]),
+          error=>(error.code??error.cause?.code)==='42501' || /row-level security/i.test(error.message),
+          'backend mirror forbids unreviewed public specialist avatar publication');
+      } finally { await admin.query('ROLLBACK'); }
+    }
+    await withRlsUserTransaction(database,{kind:'user',subject:unverifiedPhotoUser},tx=>tx.execute(sql`
+      INSERT INTO public.stored_files(id,owner_user_id,bucket,object_key,folder,content_type,byte_size,visibility)
+      VALUES (${unverifiedPhotoFileId},${unverifiedPhotoUser},'avatars',${`profile/${unverifiedPhotoFileId}.png`},'profile','image/png',1200,'private')`));
+    await assert.rejects(withRlsUserTransaction(database,{kind:'user',subject:unverifiedPhotoUser},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_personnel_photos(specialist_id,file_id,photo_kind,status)
+      VALUES (${unverifiedPhotoSpecialist},${unverifiedPhotoFileId},'personal','pending')`)),
+      error=>(error.cause?.code??error.code)==='42501','personal photo kind rejects an avatars-bucket profile upload');
+    const unverifiedPhotoInsert=await withRlsUserTransaction(database,{kind:'user',subject:unverifiedPhotoUser},tx=>tx.execute(sql`
+      INSERT INTO public.specialist_personnel_photos(id,specialist_id,file_id,photo_kind,status)
+      VALUES (${unverifiedPhotoId},${unverifiedPhotoSpecialist},${unverifiedPhotoFileId},'profile','pending')
+      RETURNING photo_kind,status`));
+    assert.deepEqual(unverifiedPhotoInsert.rows[0],{photo_kind:'profile',status:'pending'},
+      'service-ready specialist without optional identity evidence can submit a profile photo pending review');
     await admin.query(`INSERT INTO public.requests(id,client_id,user_id,category_id,service_id,title,description,address,status,selected_specialist_id,attachments)
       VALUES ('rls-wf-request-open','rls-chat-client-a','rls-chat-a','rls-chat-category','rls-chat-service','Public title','Public body, private owner fields','Private address A','waiting_for_offers',NULL,'[\"/private/owner-a\"]'),
         ('rls-wf-request-other','rls-chat-client-c','rls-chat-c','rls-chat-category','rls-chat-service','Other title','Other body','Private address C','waiting_for_offers',NULL,'[]'),
@@ -2053,7 +2329,9 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
       has_table_privilege('karixo_runtime','public.notifications','DELETE') AS runtime_delete,
       has_column_privilege('karixo_runtime','public.notifications','title','UPDATE') AS runtime_edit_title,
       has_function_privilege('karixo_runtime','public.karixo_rls_create_notification(uuid,text,public.notification_type,text,text,text,jsonb,text,uuid,bigint,text)','EXECUTE') AS runtime_create_exec`);
-    assert.deepEqual(notificationAcl, { runtime_delete: false, runtime_edit_title: false, runtime_create_exec: true });
+    // 0138 intentionally grants DELETE with an owner-scoped policy for
+    // self-service notification deletion; UPDATE stays column-scoped.
+    assert.deepEqual(notificationAcl, { runtime_delete: true, runtime_edit_title: false, runtime_create_exec: true });
     await admin.query('BEGIN');
     try {
       await admin.query('SET LOCAL ROLE authenticated');
@@ -2275,9 +2553,15 @@ test('signed RLS identity is transaction-bound, unspoofable via GUC, isolated an
     await admin.query("DELETE FROM public.requests WHERE id IN ('rls-chat-request-a','rls-chat-request-create','rls-chat-request-probe')");
     await admin.query("DELETE FROM public.customer_booking_stats WHERE user_id LIKE 'rls-chat-%'");
     await admin.query("DELETE FROM public.services WHERE id='rls-chat-service'");
-    await admin.query("DELETE FROM public.specialist_personnel_photos WHERE id=$1",[chatPhotoId]);
-    await admin.query("DELETE FROM public.stored_files WHERE id=$1",[chatPhotoFileId]);
+    await admin.query("DELETE FROM public.specialist_personnel_photos WHERE id = ANY($1::uuid[])",
+      [[chatPhotoId, profilePhotoId, unverifiedPhotoId]]);
+    await admin.query("DELETE FROM public.stored_files WHERE id = ANY($1::uuid[])",
+      [[chatPhotoFileId, profilePhotoFileId, unverifiedPhotoFileId]]);
+    await admin.query("DELETE FROM public.specialist_services WHERE specialist_id = $1",[unverifiedPhotoSpecialist]);
+    await admin.query("DELETE FROM public.service_booking_configs WHERE specialist_id = $1",[unverifiedPhotoSpecialist]);
+    await admin.query("DELETE FROM public.specialist_profiles WHERE id = $1",[unverifiedPhotoSpecialist]);
     await admin.query("DELETE FROM public.users WHERE id LIKE 'rls-chat-%'");
+    await admin.query("DELETE FROM public.users WHERE id = $1",[unverifiedPhotoUser]);
     await admin.query("DELETE FROM public.categories WHERE id='rls-chat-subcategory'");
     await admin.query("DELETE FROM public.categories WHERE id='rls-chat-category'");
 

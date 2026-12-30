@@ -32,6 +32,7 @@ import { Modal } from "@/components/ui/Modal";
 import { showToast } from "@/components/ui/Toast";
 import { authHeaders } from "@/components/auth/session";
 import { processImage } from "@/core/utils/image";
+import { friendlyUploadFailure } from "@/core/utils/upload-error";
 import { validateUploadFile } from "@/services/storage/file-limits";
 import { useCurrentUser, type CurrentUser } from "@/core/hooks/useCurrentUser";
 import { wsService } from "@/core/services/wsService";
@@ -279,8 +280,15 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
       form.append("file", upload);
       form.append("folder", "chat");
       const res = await fetch("/api/files/upload", { method: "POST", headers: { ...authHeaders(), "X-Karixo-Expected-User": userId }, body: form });
-      const data = await res.json();
-      if (res.ok && data.success && typeof data.data?.id === "string" && typeof data.data.contentType === "string" && data.data.private === true) {
+      // Gateways (405/502/503/504) may answer with HTML instead of the API JSON
+      // envelope; parse defensively and only ever show Persian guidance.
+      const data = await res.json().catch(() => null) as {
+        success?: boolean;
+        error?: string;
+        message?: string;
+        data?: { id?: string; contentType?: string; private?: boolean };
+      } | null;
+      if (res.ok && data?.success && typeof data.data?.id === "string" && typeof data.data.contentType === "string" && data.data.private === true) {
         if (activeIdRef.current !== activeId) return;
         const contentType = data.data.contentType as string;
         const isImage = contentType.startsWith("image/");
@@ -291,9 +299,9 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
           // immediately; revoked after the server message settles.
           previewUrl: URL.createObjectURL(file),
         });
-      } else if (data.error === "CHAT_UPLOAD_QUOTA_EXCEEDED") {
+      } else if (data?.error === "CHAT_UPLOAD_QUOTA_EXCEEDED") {
         showToast("error", "سهمیهٔ پیوست‌های گفتگو پر شده است");
-      } else if (data.error === "UPLOAD_OUTCOME_UNCONFIRMED") {
+      } else if (data?.error === "UPLOAD_OUTCOME_UNCONFIRMED") {
         showToast("error", "نتیجهٔ بارگذاری تأیید نشد و پیوست ارسال نشد");
       } else {
         // Surface the server's precise reason (scan unavailable, invalid
@@ -305,7 +313,8 @@ function ChatForUser({ user, target }: { user: CurrentUser; target: { conversati
           UPLOAD_BUSY: "سرور در حال حاضر شلوغ است؛ چند ثانیه دیگر دوباره تلاش کنید",
           UPLOAD_FAILED: "بارگذاری فایل ناموفق بود؛ لطفاً دوباره تلاش کنید",
         };
-        showToast("error", byCode[data.error as string] || (typeof data.message === "string" && data.message ? data.message : "خطا در بارگذاری فایل"));
+        showToast("error", (data?.error ? byCode[data.error] : undefined) ||
+          friendlyUploadFailure(res.status, data?.message, data?.error));
       }
     } catch {
       showToast("error", "ارتباط با سرور برقرار نشد؛ وضعیت فایل را در گفتگو بررسی کنید");
