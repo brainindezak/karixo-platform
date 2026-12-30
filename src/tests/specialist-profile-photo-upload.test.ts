@@ -600,3 +600,47 @@ test("migration 0147 drops the avatar publication guards and opens immediate pro
   assert.doesNotMatch(migration, /TO\s+(?:PUBLIC|authenticated)\b/i,
     "0147 never creates a policy for browser/public roles");
 });
+
+// ─── Merged specialist «پروفایل» page + navigation naming ────────────────────
+
+test("specialist profile and account settings are one layered page; settings route redirects; nav names/icons swapped", () => {
+  const page = read("src/app/specialist/profile/page.tsx");
+  expectAll(page, [
+    [/title="پروفایل"/, "the single merged page is titled پروفایل"],
+    [/اطلاعات حرفه‌ای/, "professional layer heading present"],
+    [/id="settings"/, "settings layer anchor present"],
+    [/id="settings-section-title"[^>]*>تنظیمات</, "settings layer is titled تنظیمات"],
+    [/href="#settings"/, "page header jumps to the settings layer"],
+    [/applySettings\(p\)/, "the single load populates settings state"],
+    [/handleSettingsSave/, "settings save handler lives on the merged page"],
+    [/ذخیره تنظیمات/, "settings save button present"],
+    [/id="work-start"/, "work hours merged into the page"],
+    [/id="min-project-price"/, "pricing merged into the page"],
+    [/id="private-address"/, "private address merged into the page"],
+  ]);
+  expectNone(page, [
+    [/\/specialist\/settings/, "merged page never links back to the split settings route"],
+    [/تنظیمات حساب/, "the old split-section name is gone from the merged page"],
+  ]);
+
+  const settingsRoute = read("src/app/specialist/settings/page.tsx");
+  expectAll(settingsRoute, [
+    [/redirect\("\/specialist\/profile#settings"\)/, "old settings route redirects to the merged page's settings layer"],
+  ]);
+
+  const navbar = read("src/components/layout/Navbar.tsx");
+  expectAll(navbar, [
+    [/href="\/specialist\/profile"[\s\S]{0,600}?<User size=\{15\}[\s\S]{0,200}?پروفایل/, "specialist menu entry renamed پروفایل carries the user icon"],
+    [/href="\/profile"[\s\S]{0,600}?<Settings size=\{15\}[\s\S]{0,200}?تنظیمات/, "shared entry renamed تنظیمات carries the settings icon"],
+  ]);
+  expectNone(navbar, [
+    [/پروفایل و تنظیمات/, "the old shared label is gone"],
+    [/href="\/specialist\/settings"/, "navbar no longer links the split settings route"],
+  ]);
+
+  const bottomNav = read("src/components/layout/BottomNav.tsx");
+  expectAll(bottomNav, [
+    [/href: "\/specialist\/profile#settings", icon: <Settings size=\{20\} \/>/, "bottom-nav تنظیمات deep-links the settings layer"],
+    [/href: "\/specialist\/profile", icon: <User size=\{20\} \/>/, "bottom-nav پروفایل entry keeps the user icon"],
+  ]);
+});

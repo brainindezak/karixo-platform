@@ -104,14 +104,14 @@ interface SpecialistProfile {
   }>;
 }
 
-const WEEK_DAYS = [
-  { id: "saturday", label: "شنبه" },
-  { id: "sunday", label: "یکشنبه" },
-  { id: "monday", label: "دوشنبه" },
-  { id: "tuesday", label: "سه‌شنبه" },
-  { id: "wednesday", label: "چهارشنبه" },
-  { id: "thursday", label: "پنجشنبه" },
-  { id: "friday", label: "جمعه" },
+const WORK_DAYS: Array<{ key: string; labelFa: string }> = [
+  { key: "saturday", labelFa: "شنبه" },
+  { key: "sunday", labelFa: "یکشنبه" },
+  { key: "monday", labelFa: "دوشنبه" },
+  { key: "tuesday", labelFa: "سه‌شنبه" },
+  { key: "wednesday", labelFa: "چهارشنبه" },
+  { key: "thursday", labelFa: "پنج‌شنبه" },
+  { key: "friday", labelFa: "جمعه" },
 ];
 
 export default function SpecialistProfilePage() {
@@ -129,9 +129,10 @@ export default function SpecialistProfilePage() {
 
   // Form state.
   const [bio, setBio] = useState("");
-  // Professional-profile fields only. Account settings (availability,
-  // work hours, pricing, travel range, private address) live on
-  // /specialist/settings; declared work history lives on /specialist/trust.
+  // Professional-profile fields (saved by the "ویرایش پروفایل" toggle in
+  // the header card). Account settings live further down THIS page and
+  // save through their own button; declared work history stays on
+  // /specialist/trust.
   const [provinceId, setProvinceId] = useState("");
   const [citySlug, setCitySlug] = useState("");
 
@@ -145,6 +146,31 @@ export default function SpecialistProfilePage() {
   const [portfolioSaving, setPortfolioSaving] = useState(false);
   const [portfolioDeleteTarget, setPortfolioDeleteTarget] = useState<string | null>(null);
   const [trustSummary, setTrustSummary] = useState<{ score: number; tags: { key: string; labelFa: string }[] } | null>(null);
+
+  // Account-settings state (availability, work hours, pricing, travel
+  // range, private address) — merged into this page below the professional
+  // layers; populated from the same payload and saved through its own
+  // button so neither section can clobber the other's unsaved edits.
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [isAvailable, setIsAvailable] = useState(true);
+  const [workDays, setWorkDays] = useState<string[]>(["saturday", "sunday", "monday", "tuesday", "wednesday", "thursday"]);
+  const [workStart, setWorkStart] = useState("09:00");
+  const [workEnd, setWorkEnd] = useState("18:00");
+  const [minProjectPrice, setMinProjectPrice] = useState("");
+  const [hourlyRate, setHourlyRate] = useState("");
+  const [maxTravelDistance, setMaxTravelDistance] = useState(0);
+  const [address, setAddress] = useState("");
+
+  const applySettings = useCallback((d: SpecialistProfile) => {
+    setIsAvailable(Boolean(d.isAvailable));
+    setWorkDays(d.workHours?.days ?? []);
+    setWorkStart(d.workHours?.start ?? "09:00");
+    setWorkEnd(d.workHours?.end ?? "18:00");
+    setMinProjectPrice(d.minProjectPrice != null ? String(d.minProjectPrice) : "");
+    setHourlyRate(d.hourlyRate != null ? String(d.hourlyRate) : "");
+    setMaxTravelDistance(typeof d.maxTravelDistance === "number" ? d.maxTravelDistance : 0);
+    setAddress(d.address ?? "");
+  }, []);
 
   // The profile photo publishes immediately to users.avatarUrl (client
   // parity), so the profile payload alone is the source of truth — no
@@ -161,10 +187,11 @@ export default function SpecialistProfilePage() {
         setBio(p.bio ?? "");
         setProvinceId(p.provinceId ?? "");
         setCitySlug(p.cityId ?? "");
+        applySettings(p);
       })
       .catch(() => undefined)
       .finally(() => setLoading(false));
-  }, []);
+  }, [applySettings]);
 
   useEffect(() => {
     loadProfile();
@@ -363,8 +390,8 @@ export default function SpecialistProfilePage() {
       const res = await fetch("/api/specialists/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json", ...authHeaders() },
-        // Professional fields only — account settings are saved from
-        // /specialist/settings and declared experience from /specialist/trust.
+        // Professional fields only — account settings save from their own
+        // section below on this page; declared experience from /specialist/trust.
         // Empty picker state is sent as explicit nulls (never ""): ""
         // is not a provinces/cities id and used to fail the FK check,
         // rolling back the whole save — bio included.
@@ -379,7 +406,10 @@ export default function SpecialistProfilePage() {
         playSuccessChime();
         showToast("success", "پروفایل با موفقیت به‌روزرسانی شد");
         setEditing(false);
-        loadProfile();
+        // Refresh the profile object from the PATCH payload instead of a
+        // full reload, so unsaved settings edits below are never clobbered.
+        if (data?.data && typeof data.data === "object") setProfile(data.data as SpecialistProfile);
+        else loadProfile();
       } else {
         showToast("error", data.message || "خطا در ذخیره پروفایل");
       }
@@ -387,6 +417,51 @@ export default function SpecialistProfilePage() {
       showToast("error", "خطا در ارتباط با سرور");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const toggleSettingsDay = (key: string) => {
+    setWorkDays((prev) => (prev.includes(key) ? prev.filter((d) => d !== key) : [...prev, key]));
+  };
+
+  const handleSettingsSave = async () => {
+    setSettingsSaving(true);
+    playClickTick();
+    try {
+      const res = await fetch("/api/specialists/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...authHeaders() },
+        body: JSON.stringify({
+          isAvailable,
+          workHours:
+            workDays.length > 0 ? { days: workDays, start: workStart, end: workEnd } : null,
+          // Empty price inputs clear the stored price (explicit null).
+          minProjectPrice: minProjectPrice.trim() === "" ? null : Number(minProjectPrice),
+          hourlyRate: hourlyRate.trim() === "" ? null : Number(hourlyRate),
+          maxTravelDistance: Number(maxTravelDistance) || 0,
+          address,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.success) {
+        playSuccessChime();
+        showToast("success", "تنظیمات با موفقیت ذخیره شد");
+        // Apply the saved settings + refreshed profile (availability badge)
+        // from the payload — never a full reload that could clobber the
+        // professional section's unsaved edits.
+        if (data.data && typeof data.data === "object") {
+          setProfile(data.data as SpecialistProfile);
+          applySettings(data.data as SpecialistProfile);
+        } else {
+          loadProfile();
+        }
+      } else {
+        showToast("error", data?.message || "ذخیره تنظیمات انجام نشد؛ دوباره تلاش کنید");
+      }
+    } catch {
+      showToast("error", "ارتباط با سرور برقرار نشد؛ ذخیره انجام نشد");
+    } finally {
+      setSettingsSaving(false);
     }
   };
 
@@ -417,13 +492,13 @@ export default function SpecialistProfilePage() {
         <PageHeader
           backHref="/specialist/dashboard"
           backLabel="بازگشت به میز کار"
-          title="پروفایل حرفه‌ای و رزومه متخصص"
+          title="پروفایل"
           actions={
             <div className="flex items-center gap-2">
-              <Link href="/specialist/settings">
+              <Link href="#settings">
                 <Button size="sm" variant="outline">
                   <Settings size={14} className="text-accent" />
-                  تنظیمات حساب
+                  تنظیمات
                 </Button>
               </Link>
               <Link href={`/specialists/${profile.id}`}>
@@ -435,6 +510,16 @@ export default function SpecialistProfilePage() {
             </div>
           }
         />
+        {/* ── Layer 1: professional profile (public identity + resume) ── */}
+        <div className="flex items-center gap-2.5 px-1">
+          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600/15 border border-blue-500/30">
+            <Briefcase size={17} className="text-accent" />
+          </span>
+          <div>
+            <h2 className="font-bold text-base text-zinc-100">اطلاعات حرفه‌ای</h2>
+            <p className="text-[11px] leading-relaxed text-zinc-500">تصویر پروفایل، معرفی، موقعیت، تخصص‌ها و نمونه‌کارهای نمایش‌داده‌شده در پروفایل عمومی شما</p>
+          </div>
+        </div>
         {/* Profile Header */}
         <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6">
           <div className="flex flex-col sm:flex-row items-center gap-6">
@@ -771,6 +856,156 @@ export default function SpecialistProfilePage() {
               ))}
             </div>
           )}
+        </div>
+
+        {/* ── Layer 2: account settings (private config, same page) ── */}
+        <div id="settings" className="space-y-6 scroll-mt-24" aria-labelledby="settings-section-title">
+          <div className="flex items-center gap-2.5 px-1">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600/15 border border-blue-500/30">
+              <Settings size={17} className="text-accent" />
+            </span>
+            <div>
+              <h2 id="settings-section-title" className="font-bold text-base text-zinc-100">تنظیمات</h2>
+              <p className="text-[11px] leading-relaxed text-zinc-500">وضعیت فعالیت، ساعات کاری، قیمت‌ها، محدودهٔ سفر و نشانی خصوصی شما</p>
+            </div>
+          </div>
+
+          {/* Availability */}
+          <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-3" aria-labelledby="settings-availability-title">
+            <h3 id="settings-availability-title" className="font-bold text-sm text-zinc-200">وضعیت فعالیت</h3>
+            <label className="flex items-center justify-between gap-4 rounded-2xl border border-zinc-800 bg-zinc-950/70 px-4 py-3 cursor-pointer">
+              <span>
+                <span className="block text-xs font-bold text-zinc-200">آماده دریافت پروژه جدید</span>
+                <span className="block text-[11px] text-zinc-500 mt-1 leading-relaxed">
+                  وقتی خاموش است، پروفایل شما همچنان نمایش داده می‌شود اما پیشنهاد و پروژهٔ جدیدی دریافت نمی‌کنید.
+                </span>
+              </span>
+              <input
+                type="checkbox"
+                checked={isAvailable}
+                onChange={(e) => setIsAvailable(e.target.checked)}
+                aria-label="آماده دریافت پروژه جدید"
+                className="h-5 w-5 shrink-0 accent-emerald-500"
+              />
+            </label>
+          </section>
+
+          {/* Work hours */}
+          <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4" aria-labelledby="settings-work-hours-title">
+            <h3 id="settings-work-hours-title" className="font-bold text-sm text-zinc-200 flex items-center gap-2">
+              <Clock size={16} className="text-emerald-400" /> ساعات کاری
+            </h3>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="روزهای کاری">
+              {WORK_DAYS.map((day) => {
+                const active = workDays.includes(day.key);
+                return (
+                  <button
+                    key={day.key}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleSettingsDay(day.key)}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      active
+                        ? "bg-blue-600 border-blue-500 text-white shadow-md shadow-blue-600/20"
+                        : "bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700"
+                    }`}
+                  >
+                    {day.labelFa}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-2 gap-3 max-w-md">
+              <div className="grid gap-2">
+                <label htmlFor="work-start" className="text-xs font-bold text-zinc-300">شروع کار</label>
+                <Input id="work-start" type="time" value={workStart} onChange={(e) => setWorkStart(e.target.value)} className="bg-zinc-950" dir="ltr" />
+              </div>
+              <div className="grid gap-2">
+                <label htmlFor="work-end" className="text-xs font-bold text-zinc-300">پایان کار</label>
+                <Input id="work-end" type="time" value={workEnd} onChange={(e) => setWorkEnd(e.target.value)} className="bg-zinc-950" dir="ltr" />
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-zinc-500">
+              اگر هیچ روزی انتخاب نشده باشد، «ساعات کاری» شما خالی ذخیره می‌شود.
+            </p>
+          </section>
+
+          {/* Pricing */}
+          <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4" aria-labelledby="settings-pricing-title">
+            <h3 id="settings-pricing-title" className="font-bold text-sm text-zinc-200 flex items-center gap-2">
+              <DollarSign size={16} className="text-emerald-400" /> قیمت‌گذاری
+            </h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid gap-2">
+                <label htmlFor="min-project-price" className="text-xs font-bold text-zinc-300">حداقل قیمت پروژه (تومان)</label>
+                <Input
+                  id="min-project-price"
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  value={minProjectPrice}
+                  onChange={(e) => setMinProjectPrice(e.target.value)}
+                  placeholder="مثلاً ۵۰۰۰۰۰"
+                  className="bg-zinc-950"
+                />
+              </div>
+              <div className="grid gap-2">
+                <label htmlFor="hourly-rate" className="text-xs font-bold text-zinc-300">نرخ ساعتی (تومان)</label>
+                <Input
+                  id="hourly-rate"
+                  type="number"
+                  min={0}
+                  inputMode="numeric"
+                  value={hourlyRate}
+                  onChange={(e) => setHourlyRate(e.target.value)}
+                  placeholder="مثلاً ۱۵۰۰۰۰"
+                  className="bg-zinc-950"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-zinc-500">
+              خالی گذاشتن هر مبلغ یعنی پاک شدن آن از پروفایل عمومی.
+            </p>
+          </section>
+
+          {/* Range + private address */}
+          <section className="bg-zinc-900/60 border border-zinc-800/80 rounded-3xl p-6 space-y-4" aria-labelledby="settings-range-title">
+            <h3 id="settings-range-title" className="font-bold text-sm text-zinc-200 flex items-center gap-2">
+              <MapPin size={16} className="text-emerald-400" /> محدوده فعالیت و نشانی خصوصی
+            </h3>
+            <div className="grid max-w-[240px] gap-2">
+              <label htmlFor="max-travel-distance" className="text-xs font-bold text-zinc-300">حداکثر فاصله سفر (کیلومتر)</label>
+              <Input
+                id="max-travel-distance"
+                type="number"
+                min={0}
+                max={2000}
+                inputMode="numeric"
+                value={maxTravelDistance}
+                onChange={(e) => setMaxTravelDistance(Number(e.target.value) || 0)}
+                className="bg-zinc-950"
+              />
+            </div>
+            <div className="grid gap-2">
+              <label htmlFor="private-address" className="text-xs font-bold text-zinc-300">نشانی خصوصی</label>
+              <textarea
+                id="private-address"
+                aria-label="نشانی خصوصی"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                rows={3}
+                placeholder="نشانی کامل؛ فقط پس از شروع پروژه برای مشتری نمایش داده می‌شود و در پروفایل عمومی دیده نمی‌شود."
+                className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl px-4 py-2.5 text-xs sm:text-sm text-white outline-none focus:border-blue-500 resize-none"
+              />
+            </div>
+          </section>
+
+          <div className="flex justify-end">
+            <Button onClick={() => void handleSettingsSave()} loading={settingsSaving} disabled={settingsSaving} size="lg">
+              <Save size={16} className="ml-1" />
+              ذخیره تنظیمات
+            </Button>
+          </div>
         </div>
 
       </div>

@@ -51,7 +51,7 @@ function getNavItems(role: Role): NavItem[] {
         { href: "/specialist/offers", icon: <Briefcase size={20} />, label: "پیشنهادها" },
         { href: "/chat", icon: <MessageSquare size={20} />, label: "پیام‌ها", badgeKey: "chat" },
         { href: "/specialist/profile", icon: <User size={20} />, label: "پروفایل" },
-        { href: "/specialist/settings", icon: <Settings size={20} />, label: "تنظیمات" },
+        { href: "/specialist/profile#settings", icon: <Settings size={20} />, label: "تنظیمات" },
       ];
 
     case "moderator":

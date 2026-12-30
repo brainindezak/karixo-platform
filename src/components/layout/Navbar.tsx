@@ -251,12 +251,12 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                                 احراز هویت و صلاحیت خدمات
                               </Link>
                               <Link
-                                href="/specialist/settings"
+                                href="/specialist/profile"
                                 onClick={() => setUserMenuOpen(false)}
                                 className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                               >
-                                <Settings size={15} aria-hidden="true" />
-                                تنظیمات حساب
+                                <User size={15} aria-hidden="true" />
+                                پروفایل
                               </Link>
                             </>
                           )}
@@ -290,8 +290,8 @@ export function Navbar({ user: userOverride, onLogout }: NavbarProps) {
                             onClick={() => setUserMenuOpen(false)}
                             className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-text"
                           >
-                            <User size={15} aria-hidden="true" />
-                            پروفایل و تنظیمات
+                            <Settings size={15} aria-hidden="true" />
+                            تنظیمات
                           </Link>
 
                           <button
